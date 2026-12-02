@@ -5,7 +5,7 @@ import { getStoredSession, getSupabaseConfig } from "../../../auth";
 type Item={id:string;import_job_id:string;seller_name?:string;seller_phone?:string;source_text?:string;created_at?:string};
 type Seller={id:string;company_name:string;contact_person?:string|null;phone:string;city?:string|null};
 
-function normalizePhone(value:string){let d=(value||"").replace(/\\D/g,"");if(d.startsWith("00"))d=d.slice(2);if(d.startsWith("0")&&d.length===11)d="92"+d.slice(1);return d;}
+function normalizePhone(value:string){let d=(value||"").replace(/\D/g,"");if(d.startsWith("00"))d=d.slice(2);if(d.startsWith("0")&&d.length===11)d="92"+d.slice(1);return d;}
 function sellerLabel(g:Item[]){return g.find(x=>x.seller_name?.trim())?.seller_name?.trim()||""}
 export default function SellerMatchingPage(){
  const [items,setItems]=useState<Item[]>([]),[sellers,setSellers]=useState<Seller[]>([]),[message,setMessage]=useState("Seller matching chal rahi hai…"),[busy,setBusy]=useState(true),[jobId,setJobId]=useState("");
