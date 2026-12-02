@@ -451,9 +451,7 @@ export async function getPublicListings(
   const rows = await supabaseFetch<
     Array<Record<string, unknown>>
   >(
-    `/rest/v1/listings?select=id,title,brand,model,price,city,condition,status,expires_at,categories(name),listing_images(image_url,sort_order)&status=in.(active,out_of_stock)&expires_at=gt.${encodeURIComponent(
-      now
-    )}&order=created_at.desc`,
+    `/rest/v1/listings?select=id,title,brand,model,price,city,condition,status,expires_at,categories(name),listing_images(image_url,sort_order)&status=in.(active,out_of_stock)&or=(expires_at.is.null,expires_at.gt.${encodeURIComponent(now)})&order=created_at.desc`,
     session
   );
 
