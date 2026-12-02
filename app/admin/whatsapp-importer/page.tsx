@@ -36,7 +36,7 @@ export default function WhatsAppImporterPage() {
       const { url, key } = getSupabaseConfig();
       const path = `${session.user.id}/${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, "-")}`;
       const upload = await fetch(`${url}/storage/v1/object/whatsapp-imports/${path}`, { method: "POST", headers: { apikey: key, Authorization: `Bearer ${session.access_token}`, "Content-Type": "application/zip", "x-upsert": "false" }, body: file });
-      if (!upload.ok) throw new Error(`ZIP upload failed (HTTP ${upload.status}).`);
+      if (!upload.ok) { const detail = await upload.text().catch(() => ""); throw new Error(`ZIP upload failed (HTTP ${upload.status})${detail ? `: ${detail.slice(0, 300)}` : "."}`); }
       const job = await fetch(`${url}/rest/v1/whatsapp_import_jobs`, { method: "POST", headers: { apikey: key, Authorization: `Bearer ${session.access_token}`, "Content-Type": "application/json", Prefer: "return=representation" }, body: JSON.stringify({ created_by: session.user.id, file_name: file.name, file_size: file.size, storage_path: path, status: "uploaded" }) });
       if (!job.ok) throw new Error(`Import job failed (HTTP ${job.status}).`);
       const createdJob = (await job.json())?.[0];
