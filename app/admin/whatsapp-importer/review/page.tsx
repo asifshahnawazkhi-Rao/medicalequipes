@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { getStoredSession, getSupabaseConfig } from "../../../auth";
-type Item={id:string;title:string;source_text:string;seller_phone:string;brand:string;model:string;status:string;city?:string;price?:string;quantity?:string;description?:string;created_at?:string;};
+type Item={id:string;title:string;source_text:string;seller_phone:string;seller_name?:string;brand:string;model:string;status:string;city?:string;price?:string;quantity?:string;description?:string;created_at?:string;};
 export default function ReviewPage(){
  const [items,setItems]=useState<Item[]>([]),[message,setMessage]=useState("Loading review queue…");
  useEffect(()=>{(async()=>{const s=getStoredSession();if(!s?.access_token){window.location.replace("/");return}const {url,key}=getSupabaseConfig();const j=await fetch(url+"/rest/v1/whatsapp_import_jobs?select=id&order=created_at.desc&limit=1",{headers:{apikey:key,Authorization:"Bearer "+s.access_token}});const jobs=await j.json();const id=jobs?.[0]?.id;if(!id){setMessage("No import job found.");return}const r=await fetch(url+"/rest/v1/whatsapp_import_items?import_job_id=eq."+id+"&select=*&order=created_at.asc",{headers:{apikey:key,Authorization:"Bearer "+s.access_token}});const data=await r.json();setItems(Array.isArray(data)?data:[]);setMessage(data?.length?data.length+" candidate products found.":"No candidate products found.")})()},[]);
