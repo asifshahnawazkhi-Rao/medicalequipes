@@ -65,7 +65,7 @@ export default function WhatsAppImporterPage() {
       {file && <p className="formMessage">Selected: {file.name} ({(file.size / 1024 / 1024).toFixed(1)} MB)</p>}
       {message && <p className="formMessage">{message}</p>}
       {progress > 0 && <div className="importProgress" role="status" aria-live="polite"><div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}><strong>Import progress</strong><strong>{progress}%</strong></div><div style={{ height: 12, background: "#dbecef", borderRadius: 999, overflow: "hidden" }}><div style={{ width: `${progress}%`, height: "100%", background: "#087f8c", transition: "width 300ms ease" }} /></div></div>}
-      {analysis && <p className="formMessage">Review queue created for import job {jobId.slice(0, 8)}…</p>}
+      {analysis && <p className="formMessage">Review queue created for import job {jobId.slice(0, 8)}…</p>}{analysis && <a href={"/admin/whatsapp-importer/sellers?job="+encodeURIComponent(jobId)}><button type="button">Next: Seller Matching</button></a>}
       <button type="button" disabled={!file || busy} onClick={startImport}>{busy ? `Processing… ${progress}%` : "Start Import"}</button>
       <p className="helpText">ZIP extraction, product analysis and seller matching run automatically. Publishing remains behind admin review.</p></div>
     </section>
