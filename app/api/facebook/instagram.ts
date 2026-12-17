@@ -105,7 +105,7 @@ export async function publishInstagramImage(
   const instagramId = await resolveInstagramBusinessId(pageId, accessToken);
   const container = await graphRequest(`${instagramId}/media`, {
     image_url: imageUrl,
-    caption: caption.slice(0, 2200),
+    caption,
     access_token: accessToken,
   });
   if (!container.id) throw new Error("Instagram media container was not created.");
