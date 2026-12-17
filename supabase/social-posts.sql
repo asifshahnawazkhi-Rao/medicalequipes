@@ -4,6 +4,7 @@ create table if not exists public.social_posts (
   post_type text not null check (post_type in ('technology', 'event', 'marketing', 'news', 'general')),
   title text not null,
   caption text not null,
+  instagram_caption text,
   image_url text not null,
   media_urls jsonb not null default '[]'::jsonb,
   media_type text not null default 'image' check (media_type in ('image', 'video', 'pdf')),
@@ -24,6 +25,7 @@ create table if not exists public.social_posts (
   published_at timestamptz
 );
 
+alter table public.social_posts add column if not exists instagram_caption text;
 alter table public.social_posts add column if not exists scheduled_at timestamptz;
 alter table public.social_posts add column if not exists media_type text not null default 'image';
 alter table public.social_posts add column if not exists media_urls jsonb not null default '[]'::jsonb;
