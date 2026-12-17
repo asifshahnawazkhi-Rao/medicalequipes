@@ -5,6 +5,7 @@ export type SocialMediaType = "image" | "video" | "pdf";
 export type SocialPublishInput = {
   title: string;
   caption: string;
+  instagramCaption?: string;
   imageUrl: string;
   imageUrls?: string[];
   mediaType?: SocialMediaType;
@@ -51,7 +52,7 @@ export async function getSocialPageCredentials() {
 
 export async function publishSocialPost(input: SocialPublishInput): Promise<SocialPublishResult> {
   const { pageId, pageToken } = await getSocialPageCredentials();
-  const caption = `${input.title.trim()}\n\n${input.caption.trim()}${input.websiteUrl?.trim() ? `\n\nLearn more: ${input.websiteUrl.trim()}` : ""}`;
+  const caption = `${input.title.trim()}\n\n${input.caption.trim()}${input.websiteUrl?.trim() ? `\n\nLearn more: ${input.websiteUrl.trim()}` : ""}`;\n  const instagramCaption = `${input.title.trim()}\\n\\n${(input.instagramCaption?.trim() || input.caption.trim())}${input.websiteUrl?.trim() ? `\\n\\nLearn more: ${input.websiteUrl.trim()}` : ""}`;\n  if (input.publishFacebook && caption.length > 10000) throw new Error(`Facebook caption exceeds the 10,000-character limit (${caption.length}).`);\n  if (input.publishInstagram && instagramCaption.length > 2200) throw new Error(`Instagram caption exceeds the 2,200-character limit after automatic additions (${instagramCaption.length}). Edit the Instagram caption before publishing.`);
   const facebook: SocialPublishResult["facebook"] = { status: input.publishFacebook ? "pending" : "not_selected" };
   const instagram: SocialPublishResult["instagram"] = { status: input.publishInstagram ? "pending" : "not_selected" };
   const mediaType = input.mediaType || "image";
@@ -90,10 +91,10 @@ export async function publishSocialPost(input: SocialPublishInput): Promise<Soci
         return { facebook, instagram };
       }
       const result = mediaType === "image" && imageUrls.length > 1
-        ? await publishInstagramCarousel(pageId, pageToken, imageUrls, caption)
+        ? await publishInstagramCarousel(pageId, pageToken, imageUrls, instagramCaption)
         : mediaType === "video"
         ? input.deferInstagramVideo
-          ? await createInstagramVideoContainer(pageId, pageToken, input.imageUrl, caption)
+          ? await createInstagramVideoContainer(pageId, pageToken, input.imageUrl, instagramCaption)
           : await publishInstagramVideo(pageId, pageToken, input.imageUrl, caption)
         : await publishInstagramImage(pageId, pageToken, input.imageUrl, caption);
       if (mediaType === "video" && input.deferInstagramVideo && "containerId" in result) {
