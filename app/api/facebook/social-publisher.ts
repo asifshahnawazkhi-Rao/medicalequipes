@@ -53,7 +53,9 @@ export async function getSocialPageCredentials() {
 export async function publishSocialPost(input: SocialPublishInput): Promise<SocialPublishResult> {
   const { pageId, pageToken } = await getSocialPageCredentials();
   const caption = `${input.title.trim()}\n\n${input.caption.trim()}${input.websiteUrl?.trim() ? `\n\nLearn more: ${input.websiteUrl.trim()}` : ""}`;
-  const instagramCaption = `${input.title.trim()}\n\n${(input.instagramCaption?.trim() || input.caption.trim())}${input.websiteUrl?.trim() ? `\\n\\nLearn more: ${input.websiteUrl.trim()}` : ""}`;\n  if (input.publishFacebook && caption.length > 10000) throw new Error(`Facebook caption exceeds the 10,000-character limit (${caption.length}).`);\n  if (input.publishInstagram && instagramCaption.length > 2200) throw new Error(`Instagram caption exceeds the 2,200-character limit after automatic additions (${instagramCaption.length}). Edit the Instagram caption before publishing.`);
+  const instagramCaption = `${input.title.trim()}\n\n${(input.instagramCaption?.trim() || input.caption.trim())}${input.websiteUrl?.trim() ? `\n\nLearn more: ${input.websiteUrl.trim()}` : ""}`;
+  if (input.publishFacebook && caption.length > 10000) throw new Error(`Facebook caption exceeds the 10,000-character limit (${caption.length}).`);
+  if (input.publishInstagram && instagramCaption.length > 2200) throw new Error(`Instagram caption exceeds the 2,200-character limit after automatic additions (${instagramCaption.length}). Edit the Instagram caption before publishing.`);
   const facebook: SocialPublishResult["facebook"] = { status: input.publishFacebook ? "pending" : "not_selected" };
   const instagram: SocialPublishResult["instagram"] = { status: input.publishInstagram ? "pending" : "not_selected" };
   const mediaType = input.mediaType || "image";
