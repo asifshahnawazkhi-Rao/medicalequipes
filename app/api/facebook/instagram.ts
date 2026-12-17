@@ -51,7 +51,7 @@ export async function createInstagramVideoContainer(
   const container = await graphRequest(`${instagramId}/media`, {
     media_type: "REELS",
     video_url: videoUrl,
-    caption: caption.slice(0, 2200),
+    caption,
     share_to_feed: "true",
     access_token: accessToken,
   });
