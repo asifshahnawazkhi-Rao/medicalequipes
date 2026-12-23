@@ -24,3 +24,5 @@ alter table public.whatsapp_messages enable row level security;
 drop policy if exists "Admins can view WhatsApp messages" on public.whatsapp_messages;
 create policy "Admins can view WhatsApp messages" on public.whatsapp_messages
 for select to authenticated using (exists (select 1 from public.profiles where profiles.id = auth.uid() and lower(profiles.role::text) = 'admin'));
+
+revoke all on public.whatsapp_messages from anon;
