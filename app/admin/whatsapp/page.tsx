@@ -377,7 +377,7 @@ function analyze(ids: string[], run: (body: object) => void) {
         " sources to OpenAI for paid analysis? Only select authorized product information. Exclude patient data.",
     )
   )
-    run({ action: "analyze", ids });
+    run({ action: "analyze", ids, confirmCost: true });
 }
 async function api(body: object) {
   const token = getStoredSession()?.access_token;
@@ -399,9 +399,57 @@ function Preview({ m }: { m: WhatsAppMessage }) {
   const [error, setError] = useState("");
   const [open, setOpen] = useState(false);
   const pdf = !!m.document_id;
+  const [expiry, setExpiry] = useState(0);
+  useEffect(() => {
+    if (!url) return;
+    const timer = setTimeout(
+      () => {
+        setUrl("");
+        setOpen(false);
+      },
+      Math.max(0, expiry - Date.now()),
+    );
+    return () => {
+      clearTimeout(timer);
+      URL.revokeObjectURL(url);
+    };
+  }, [url, expiry]);
   async function load() {
     try {
-      setUrl((await api({ action: "preview", ids: [m.id] })).url);
+      const { url: link, expires } = await api({
+        action: "preview",
+        ids: [m.id],
+      });
+      const parts: Blob[] = [];
+      let offset = 0,
+        total = 1,
+        mime = "";
+      while (offset < total) {
+        const r = await fetch(link, {
+          headers: {
+            Authorization: "Bearer " + getStoredSession()?.access_token,
+            "X-WA-Offset": String(offset),
+          },
+          cache: "no-store",
+          redirect: "error",
+        });
+        if (!r.ok) throw new Error();
+        total = Number(r.headers.get("X-WA-Total"));
+        const part = await r.blob();
+        if (
+          !part.size ||
+          !Number.isSafeInteger(total) ||
+          total > 10485760 ||
+          offset + part.size > total
+        )
+          throw new Error();
+        mime = part.type;
+        parts.push(part);
+        offset += part.size;
+      }
+      if (Date.now() >= expires) return;
+      setUrl(URL.createObjectURL(new Blob(parts, { type: mime })));
+      setExpiry(expires);
       setError("");
     } catch {
       setError("Preview unavailable");
@@ -461,16 +509,11 @@ function Preview({ m }: { m: WhatsAppMessage }) {
               Open original
             </a>
             <a
-              href={
-                url +
-                "&download=" +
-                encodeURIComponent(
-                  (m.media_filename || m.private_media || "file").replace(
-                    /[^\w.-]/g,
-                    "_",
-                  ),
-                )
-              }
+              href={url}
+              download={(m.media_filename || m.private_media || "file").replace(
+                /[^\w.-]/g,
+                "_",
+              )}
             >
               Download file
             </a>
@@ -583,7 +626,7 @@ function Editor({
                 refs,
                 id: job.id,
                 draft: draft.id,
-                version: job.updated_at,
+                version: job.revision,
               });
             }}
           >

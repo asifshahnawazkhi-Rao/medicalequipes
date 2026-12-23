@@ -39,6 +39,7 @@ export type Draft = {
   info: Record<string, string>;
 };
 export type Job = {
+  revision: string;
   id: string;
   kind: string;
   sources: string[];
@@ -347,25 +348,19 @@ export async function analyze(
 export async function work(ticket: string) {
   if (!uuid.test(ticket)) return;
   const [job]: Job[] = await db(
-    "wa_jobs?ticket=eq." + ticket + "&state=eq.pending",
-    {
-      ticket: null,
-      state: "downloading",
-      progress: 5,
-      updated_at: new Date().toISOString(),
-    },
+    "rpc/wa_take",
+    { capability: ticket, cancel_job: false },
+    "POST",
   );
   if (!job) return;
+  console.info("wa_worker_claimed");
   async function save(state: string, progress: number, extra: object = {}) {
     const [next] = await db(
-      "wa_jobs?id=eq." +
-        job.id +
-        "&updated_at=eq." +
-        encodeURIComponent(job.updated_at),
+      "wa_jobs?id=eq." + job.id + "&revision=eq." + job.revision,
       { state, progress, updated_at: new Date().toISOString(), ...extra },
     );
     if (!next) throw new Error();
-    job.updated_at = next.updated_at;
+    job.revision = next.revision;
   }
   try {
     const rows = await sources(job.sources);
@@ -411,4 +406,27 @@ export async function work(ticket: string) {
           : "Processing interrupted. Check storage, network or AI response before retrying.",
     });
   }
+}
+
+// Never derive a dispatch target from Host or forwarded headers.
+export function workerOrigin(requestUrl: string) {
+  const configured = env("WA_WORKER_ORIGIN").replace(/\/$/, "");
+  const production = configured === "https://www.medicalequipes.com";
+  const preview =
+    /^https:\/\/deploy-preview-[1-9]\d*--cheerful-gecko-6b7ca8\.netlify\.app$/.test(
+      configured,
+    );
+  const context = process.env.CONTEXT;
+  if (
+    !(production || preview) ||
+    new URL(requestUrl).origin !== configured ||
+    (context && context !== (production ? "production" : "deploy-preview")) ||
+    (preview &&
+      process.env.DEPLOY_PRIME_URL &&
+      process.env.DEPLOY_PRIME_URL !== configured)
+  )
+    throw new SafeError(
+      "Worker origin must match this Netlify production or preview deployment.",
+    );
+  return configured;
 }

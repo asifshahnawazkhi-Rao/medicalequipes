@@ -1,0 +1,203 @@
+import { beforeEach, test } from "node:test";
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import { randomUUID } from "node:crypto";
+import { fields, workerOrigin } from "../lib/wa.ts";
+registerHooks({
+  resolve(spec, context, next) {
+    return next(
+      spec.endsWith("/lib/wa") || spec.endsWith("/auth") ? spec + ".ts" : spec,
+      context,
+    );
+  },
+});
+const { POST, GET } = await import("../app/api/admin/whatsapp/work/route.ts");
+const { default: worker } =
+  await import("../netlify/functions/wa-worker-background.ts");
+const prod = "https://www.medicalequipes.com";
+const preview = "https://deploy-preview-8--cheerful-gecko-6b7ca8.netlify.app";
+const endpoint = prod + "/api/admin/whatsapp/work";
+const id = randomUUID(),
+  draft = randomUUID(),
+  jobId = randomUUID(),
+  ticket = randomUUID();
+const auth = "Bearer synthetic";
+const info = Object.fromEntries(fields.map((f) => [f, ""]));
+let role, job, dispatch, claims, code, queued, storage;
+const submit = (action, overrides = {}) =>
+  POST(
+    new Request(endpoint, {
+      method: "POST",
+      headers: { authorization: auth },
+      body: JSON.stringify({
+        action,
+        id: jobId,
+        draft,
+        version: job.revision,
+        ids: [id],
+        refs: [id],
+        info,
+        ...overrides,
+      }),
+    }),
+  );
+beforeEach((t) => {
+  Object.assign(process.env, {
+    CONTEXT: "production",
+    NEXT_PUBLIC_SUPABASE_URL: "https://db.invalid",
+    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "mock",
+    SUPABASE_SERVICE_ROLE_KEY: "synthetic",
+    WHATSAPP_ALLOWED_SENDERS: "123",
+    WA_WORKER_ORIGIN: prod,
+    OPENAI_API_KEY: "synthetic",
+    WA_PREVIEW_SECRET: randomUUID(),
+  });
+  role = "admin";
+  claims = dispatch = queued = storage = 0;
+  code = 202;
+  job = {
+    id: jobId,
+    revision: randomUUID(),
+    sources: [id],
+    kind: "download",
+    state: "ready",
+    drafts: [{ id: draft, refs: [id], info }],
+  };
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    const u = new URL(url),
+      path = u.pathname,
+      body = () => JSON.parse(opts.body);
+    if (path === "/auth/v1/user") return Response.json({ id });
+    if (path.endsWith("/profiles")) return Response.json([{ role }]);
+    if (path.endsWith("/whatsapp_messages"))
+      return Response.json([
+        {
+          id,
+          message_type: "text",
+          text_body: "test",
+          sender_phone: "123",
+          is_authorized_sender: true,
+          private_media: "1.jpeg",
+          media_mime_type: "image/jpeg",
+        },
+      ]);
+    if (path.startsWith("/storage/")) {
+      storage++;
+      return new Response(new Uint8Array([1, 2]), {
+        status: 206,
+        headers: {
+          "Content-Type": "image/jpeg",
+          "Content-Range": "bytes 0-1/2",
+        },
+      });
+    }
+    if (path.endsWith("/wa_enqueue")) {
+      queued++;
+      job.state = "pending";
+      return Response.json(ticket);
+    }
+    if (path.endsWith("/wa_take")) {
+      if (job.state !== "pending" || body().capability !== ticket)
+        return Response.json([]);
+      claims++;
+      job.state = body().cancel_job ? "failed" : "downloading";
+      return Response.json([job]);
+    }
+    if (path.endsWith("/wa_jobs")) {
+      if (opts.method === "PATCH") {
+        if (u.searchParams.get("revision") !== "eq." + job.revision)
+          return Response.json([]);
+        Object.assign(job, body(), { revision: randomUUID() });
+      }
+      return Response.json([job]);
+    }
+    if (path.endsWith("-background")) {
+      dispatch++;
+      assert.equal(u.origin, prod);
+      assert.equal(opts.redirect, "error");
+      assert.equal(opts.headers["x-wa-ticket"], ticket);
+      if (code === 202) await worker(new Request(url, opts));
+      return new Response(null, { status: code });
+    }
+    throw new Error("Unexpected external call");
+  });
+});
+test("origin is pinned to current context and exact preview", () => {
+  assert.equal(workerOrigin(prod), prod);
+  for (const host of [
+    prod + ".invalid",
+    "http://www.medicalequipes.com",
+    preview,
+    prod + "/path",
+  ]) {
+    process.env.WA_WORKER_ORIGIN = host;
+    assert.throws(() => workerOrigin(host));
+  }
+  Object.assign(process.env, {
+    CONTEXT: "deploy-preview",
+    WA_WORKER_ORIGIN: preview,
+    DEPLOY_PRIME_URL: preview,
+  });
+  assert.equal(workerOrigin(preview), preview);
+  assert.throws(() => workerOrigin(prod));
+  process.env.WA_WORKER_ORIGIN = prod;
+  assert.throws(() => workerOrigin(prod));
+});
+test("anonymous and non-admin cannot sign previews or enqueue", async () => {
+  assert.equal(
+    (await POST(new Request(endpoint, { method: "POST" }))).status,
+    403,
+  );
+  role = "seller";
+  for (const a of ["preview", "analyze", "list"])
+    assert.equal((await submit(a, { confirmCost: true })).status, 403);
+  assert.equal(storage + queued, 0);
+});
+test("preview requires same session, admin, untampered URL and expires at five minutes", async (t) => {
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const link = (await (await submit("preview")).json()).url;
+  const open = (token = auth, suffix = "") =>
+    GET(
+      new Request(prod + link + suffix, { headers: { authorization: token } }),
+    );
+  assert.equal((await open()).status, 200);
+  assert.equal((await open("")).status, 403);
+  assert.equal((await open("Bearer other")).status, 403);
+  assert.equal((await open(auth, "x")).status, 403);
+  role = "seller";
+  assert.equal((await open()).status, 403);
+  role = "admin";
+  Date.now.mock.mockImplementation(() => now + 300000);
+  assert.equal((await open()).status, 403);
+  assert.equal(storage, 1);
+});
+test("missing billing confirmation or bad origin cannot enqueue", async () => {
+  assert.equal((await submit("analyze")).status, 400);
+  process.env.WA_WORKER_ORIGIN = preview;
+  assert.equal((await submit("download")).status, 400);
+  assert.equal(queued, 0);
+});
+test("simulated Netlify 202 invokes real worker and ticket replay does nothing", async () => {
+  const res = await submit("download");
+  assert.equal(res.status, 202);
+  assert.equal(job.state, "ready");
+  assert.ok(!(await res.text()).includes(ticket));
+  await worker(
+    new Request(prod, { method: "POST", headers: { "x-wa-ticket": ticket } }),
+  );
+  assert.equal(claims, 1);
+  assert.equal(dispatch, 1);
+});
+test("protected preview response cancels only pending work", async () => {
+  code = 401;
+  assert.equal((await submit("download")).status, 400);
+  assert.equal(job.state, "failed");
+});
+test("concurrent draft edits allow one winner. stale delete fails", async () => {
+  const version = job.revision;
+  const results = await Promise.all([submit("approve"), submit("reject")]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
+  assert.equal((await submit("delete", { version })).status, 409);
+  assert.equal(job.drafts.length, 1);
+});

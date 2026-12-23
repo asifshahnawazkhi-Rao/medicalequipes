@@ -1,6 +1,8 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { getSupabaseConfig } from "../../../../auth";
 import {
-  base,
+  workerOrigin,
+  bucket,
   checkSources,
   clean,
   db,
@@ -45,7 +47,7 @@ export async function POST(req: Request) {
     const action = b.action;
     if (action === "list") {
       const jobs: Job[] = await db(
-        "wa_jobs?select=id,kind,sources,state,progress,error,drafts,updated_at&order=updated_at.desc&limit=100",
+        "wa_jobs?select=id,revision,kind,sources,state,progress,error,drafts,updated_at&order=updated_at.desc&limit=100",
       );
       const mediaRows = await db(
         "whatsapp_messages?select=id,private_media&order=created_at.desc&limit=100",
@@ -69,7 +71,7 @@ export async function POST(req: Request) {
         "wa_jobs?id=eq." + b.id + "&state=eq.ready",
       );
       const draft = job?.drafts.find((d) => d.id === b.draft);
-      if (!draft || job.updated_at !== b.version)
+      if (!draft || job.revision !== b.version)
         return json({ error: "Draft changed. Refresh first." }, 409);
       if (action === "delete")
         job.drafts = job.drafts.filter((d) => d.id !== draft.id);
@@ -93,8 +95,8 @@ export async function POST(req: Request) {
       const changed = await db(
         "wa_jobs?id=eq." +
           job.id +
-          "&updated_at=eq." +
-          encodeURIComponent(job.updated_at),
+          "&state=eq.ready&revision=eq." +
+          job.revision,
         { drafts: job.drafts, updated_at: new Date().toISOString() },
       );
       return changed.length
@@ -115,32 +117,35 @@ export async function POST(req: Request) {
       const path = rows[0].private_media;
       if (!path || !/^\d+\.(pdf|jpeg|png)$/.test(path))
         throw new SafeError("Download media first.");
-      const r = await service("/storage/v1/object/sign/wa-private/" + path, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ expiresIn: 300 }),
+      const expires = Date.now() + 300000;
+      return json({
+        url:
+          "/api/admin/whatsapp/work?" +
+          new URLSearchParams({
+            id: rows[0].id,
+            expires: String(expires),
+            sig: signature(req, rows[0].id, expires),
+          }),
+        expires,
       });
-      if (!r.ok) throw new SafeError("Unable to sign private preview.");
-      const { signedURL } = await r.json();
-      if (!signedURL?.startsWith("/object/sign/wa-private/"))
-        throw new SafeError("Preview unavailable.");
-      return json({ url: base() + "/storage/v1" + signedURL });
     }
     if (!["download", "analyze"].includes(action))
       return json({ error: "Unknown action." }, 400);
-    if (action === "analyze") env("OPENAI_API_KEY");
-    const origin = new URL(env("WA_WORKER_ORIGIN"));
-    if (origin.protocol !== "https:" || origin.username || origin.password)
-      throw new SafeError("Set HTTPS worker origin.");
+    if (action === "analyze") {
+      if (b.confirmCost !== true)
+        return json({ error: "Confirm paid analysis first." }, 400);
+      env("OPENAI_API_KEY");
+    }
+    const origin = workerOrigin(req.url);
     const ticket = await db("rpc/wa_enqueue", { ids, action }, "POST");
-    if (!ticket)
+    if (typeof ticket !== "string" || !uuid.test(ticket))
       return json(
         { error: "Group already running or complete. Refresh to view it." },
         409,
       );
     try {
       const r = await fetch(
-        origin.origin + "/.netlify/functions/wa-worker-background",
+        origin + "/.netlify/functions/wa-worker-background",
         {
           method: "POST",
           headers: { "x-wa-ticket": ticket },
@@ -150,11 +155,7 @@ export async function POST(req: Request) {
       );
       if (r.status !== 202) throw new Error();
     } catch {
-      await db("wa_jobs?state=eq.pending&ticket=eq." + ticket, {
-        ticket: null,
-        state: "failed",
-        error: "Worker dispatch failed. Check WA_WORKER_ORIGIN.",
-      });
+      await db("rpc/wa_take", { capability: ticket, cancel_job: true }, "POST");
       throw new SafeError(
         "Worker dispatch uncertain. Refresh before retrying.",
       );
@@ -170,5 +171,84 @@ export async function POST(req: Request) {
       },
       400,
     );
+  }
+}
+
+// Keep storage capabilities off the client. Even a copied link needs the same
+// active admin session. Bound each response for Netlify's binary payload limit.
+function signature(req: Request, id: string, expires: number) {
+  const key = env("WA_PREVIEW_SECRET");
+  if (key.length < 32)
+    throw new SafeError("Configure a strong preview signing key.");
+  return createHmac("sha256", key)
+    .update(JSON.stringify([id, expires, req.headers.get("authorization")]))
+    .digest("hex");
+}
+export async function GET(req: Request) {
+  try {
+    const params = new URL(req.url).searchParams;
+    const id = params.get("id") || "",
+      expires = Number(params.get("expires")),
+      sig = params.get("sig") || "";
+    const offset = Number(req.headers.get("x-wa-offset") || 0);
+    if (
+      !uuid.test(id) ||
+      !Number.isSafeInteger(expires) ||
+      expires <= Date.now() ||
+      expires > Date.now() + 300000 ||
+      !/^[a-f0-9]{64}$/.test(sig) ||
+      !timingSafeEqual(
+        Buffer.from(sig),
+        Buffer.from(signature(req, id, expires)),
+      ) ||
+      !(await admin(req))
+    )
+      return json({ error: "Preview expired or forbidden." }, 403);
+    const rows = await sources([id]);
+    checkSources(rows, [id]);
+    const path = rows[0].private_media;
+    if (!path || !/^\d+\.(pdf|jpeg|png)$/.test(path))
+      return json({ error: "Unavailable." }, 404);
+    const chunk = 2 * 1024 * 1024;
+    if (
+      !Number.isSafeInteger(offset) ||
+      offset < 0 ||
+      offset >= 5 * chunk ||
+      offset % chunk !== 0
+    )
+      return json({ error: "Invalid range." }, 416);
+    const result = await service(bucket + path, {
+      headers: { Range: "bytes=" + offset + "-" + (offset + chunk - 1) },
+    });
+    const range = result.headers
+      .get("content-range")
+      ?.match(/^bytes (\d+)-(\d+)\/(\d+)$/);
+    const total = Number(range?.[3] || result.headers.get("content-length"));
+    const mime = result.headers.get("content-type")?.split(";")[0] || "";
+    if (
+      !(
+        (result.status === 206 &&
+          range &&
+          Number(range[1]) === offset &&
+          Number(range[2]) === Math.min(total, offset + chunk) - 1) ||
+        (result.status === 200 && offset === 0 && total <= chunk)
+      ) ||
+      total <= offset ||
+      total > 5 * chunk ||
+      !["image/jpeg", "image/png", "application/pdf"].includes(mime) ||
+      mime !== rows[0].media_mime_type
+    )
+      return json({ error: "Storage could not serve this file." }, 502);
+    return new Response(result.body, {
+      headers: {
+        "Content-Type": mime,
+        "X-WA-Total": String(total),
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Disposition": "attachment",
+      },
+    });
+  } catch {
+    return json({ error: "Private preview unavailable." }, 403);
   }
 }

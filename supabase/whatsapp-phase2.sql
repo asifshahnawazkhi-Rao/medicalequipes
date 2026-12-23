@@ -26,9 +26,21 @@ create table if not exists public.wa_jobs(
  updated_at timestamptz not null default now(),
  unique(kind,sources)
 );
+alter table public.wa_jobs add column if not exists revision uuid not null default gen_random_uuid();
+-- Rotate on every transition even when two writes share the same millisecond.
+create or replace function public.wa_revision() returns trigger language plpgsql
+security invoker set search_path=pg_catalog as $$
+begin
+ new.revision=gen_random_uuid();
+ new.updated_at=clock_timestamp();
+ return new;
+end $$;
+drop trigger if exists wa_revision on public.wa_jobs;
+create trigger wa_revision before update on public.wa_jobs for each row execute function public.wa_revision();
 alter table public.wa_jobs enable row level security;
 revoke all on public.wa_jobs from public, anon, authenticated;
 grant select,insert,update on public.wa_jobs to service_role;
+grant select,update on public.whatsapp_messages to service_role;
 revoke insert,update,delete on public.whatsapp_messages from anon,authenticated;
 create index if not exists wa_jobs_created on public.wa_jobs(created_at desc);
 
@@ -73,4 +85,16 @@ begin
 end $$;
 drop trigger if exists wa_finish on public.wa_jobs;
 create trigger wa_finish after update on public.wa_jobs for each row execute function public.wa_finish();
+-- Consume the capability atomically via a POST body, never in a URL.
+create or replace function public.wa_take(capability uuid, cancel_job boolean)
+returns setof public.wa_jobs language sql security invoker set search_path=public,pg_temp as $$
+ update public.wa_jobs set ticket=null,
+ state=case when cancel_job then 'failed' else 'downloading' end,
+ progress=case when cancel_job then 0 else 5 end,
+ error=case when cancel_job then 'Worker dispatch failed. Verify origin and Netlify access.' end
+ where ticket=capability and state='pending' and updated_at>clock_timestamp()-interval '17 minutes'
+ returning *;
+$$;
+revoke all on function public.wa_take(uuid,boolean) from public,anon,authenticated;
+grant execute on function public.wa_take(uuid,boolean) to service_role;
 commit;

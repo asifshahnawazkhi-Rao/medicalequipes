@@ -60,9 +60,21 @@ beforeEach((t) => {
     const u = new URL(url),
       path = u.pathname;
     const body = () => JSON.parse(init.body);
-    if (path === "/rest/v1/wa_jobs") {
-      if (u.searchParams.has("ticket") && job.ticket !== ticket)
+    if (path === "/rest/v1/rpc/wa_take") {
+      if (body().capability !== job.ticket || job.state !== "pending")
         return Response.json([]);
+      Object.assign(job, {
+        ticket: null,
+        revision: randomUUID(),
+        state: "downloading",
+        sources: rows.map((x) => x.id),
+      });
+      return Response.json([job]);
+    }
+    if (path === "/rest/v1/wa_jobs") {
+      if (u.searchParams.get("revision") !== "eq." + job.revision)
+        return Response.json([]);
+      job.revision = randomUUID();
       Object.assign(job, body(), { sources: rows.map((x) => x.id) });
       return Response.json([job]);
     }
@@ -215,4 +227,25 @@ test("reject spoofed MIME, oversized files, duplicate sources", () => {
   assert.throws(() =>
     checkSources([rows[0], rows[0]], [rows[0].id, rows[0].id]),
   );
+});
+
+for (const type of ["image", "document"])
+  test(
+    type + " AI failure: no retry or draft, private media retained",
+    async () => {
+      fail = "ai";
+      rows = [row(type, null)];
+      await Promise.all([work(ticket), work(ticket)]);
+      assert.equal(job.state, "failed");
+      assert.equal(job.drafts, undefined);
+      assert.equal(ai.length, 1);
+      assert.equal(files.size, 1);
+    },
+  );
+test("no products does not produce an empty approved result", async () => {
+  outputs = [];
+  await work(ticket);
+  assert.equal(job.state, "failed");
+  assert.equal(ai.length, 1);
+  assert.equal(job.drafts, undefined);
 });
