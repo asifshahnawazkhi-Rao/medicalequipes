@@ -23,6 +23,10 @@ function allowedSenders() {
   return new Set((process.env.WHATSAPP_ALLOWED_SENDERS || "").split(",").map((item) => item.trim().replace(/\D/g, "")).filter(Boolean));
 }
 
+function configured(name: string) {
+  return Boolean(process.env[name]?.trim());
+}
+
 function signatureIsValid(rawBody: string, signature: string | null) {
   const secret = process.env.META_APP_SECRET;
   if (!secret || !signature?.startsWith("sha256=")) return false;
@@ -46,7 +50,12 @@ async function supabaseInsert(rows: Record<string, unknown>[]) {
 
 function extractMessages(payload: any) {
   const rows: Record<string, unknown>[] = [];
+  const expectedPhoneId = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim();
+  const expectedBusinessId = process.env.WHATSAPP_BUSINESS_ACCOUNT_ID?.trim();
   for (const entry of payload?.entry || []) for (const change of entry?.changes || []) {
+    const metadata = change?.value?.metadata;
+    if (expectedBusinessId && String(entry?.id || "") !== expectedBusinessId) continue;
+    if (expectedPhoneId && String(metadata?.phone_number_id || "") !== expectedPhoneId) continue;
     for (const message of (change?.value?.messages || []) as WhatsAppMessage[]) {
       if (!message.id || !message.from) continue;
       const type = message.type || "unknown";
@@ -73,10 +82,14 @@ function extractMessages(payload: any) {
 
 export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
-  if (params.get("hub.mode") !== "subscribe" || params.get("hub.verify_token") !== process.env.WHATSAPP_VERIFY_TOKEN) {
+  const configuredToken = process.env.WHATSAPP_VERIFY_TOKEN?.trim();
+  const mode = params.get("hub.mode")?.trim();
+  const verifyToken = params.get("hub.verify_token")?.trim();
+  const challenge = params.get("hub.challenge");
+  if (!configuredToken || !mode || !verifyToken || !challenge || mode !== "subscribe" || verifyToken !== configuredToken) {
     return new NextResponse("Forbidden", { status: 403 });
   }
-  return new NextResponse(params.get("hub.challenge") || "", { status: 200 });
+  return new NextResponse(challenge, { status: 200 });
 }
 
 export async function POST(request: NextRequest) {
@@ -85,6 +98,8 @@ export async function POST(request: NextRequest) {
   let payload: unknown;
   try { payload = JSON.parse(rawBody); } catch { return NextResponse.json({ error: "Invalid JSON." }, { status: 400 }); }
   try {
+    if (!configured("WHATSAPP_PHONE_NUMBER_ID") || !configured("WHATSAPP_BUSINESS_ACCOUNT_ID")) return NextResponse.json({ error: "WhatsApp account configuration is incomplete." }, { status: 503 });
+    if (!payload || typeof payload !== "object" || !Array.isArray((payload as any).entry)) return NextResponse.json({ error: "Malformed WhatsApp payload." }, { status: 400 });
     const rows = extractMessages(payload);
     if (rows.length) await supabaseInsert(rows);
     return NextResponse.json({ received: true, stored: rows.length }, { status: 200 });
