@@ -201,3 +201,70 @@ test("concurrent draft edits allow one winner. stale delete fails", async () => 
   assert.equal((await submit("delete", { version })).status, 409);
   assert.equal(job.drafts.length, 1);
 });
+
+function staging() {
+  Object.assign(process.env, {
+    CONTEXT: "deploy-preview",
+    WA_WORKER_ORIGIN: preview,
+    DEPLOY_PRIME_URL: preview,
+    NEXT_PUBLIC_SUPABASE_URL: "https://zxnyugtvsnznhybunrwe.supabase.co",
+    WA_STAGING_DB_SECRET: "sb_secret_mock_only",
+  });
+  for (const k of [
+    "WHATSAPP_ACCESS_TOKEN",
+    "WHATSAPP_PHONE_NUMBER_ID",
+    "OPENAI_API_KEY",
+    "SUPABASE_SERVICE_ROLE_KEY",
+    "WA_PREVIEW_SECRET",
+  ])
+    delete process.env[k];
+}
+const prepare = (action = "download") =>
+  POST(
+    new Request(preview + "/api/admin/whatsapp/work", {
+      method: "POST",
+      headers: { authorization: auth },
+      body: JSON.stringify({ action, ids: [id], confirmCost: true }),
+    }),
+  );
+test("protected staging dispatch: text reaches 100 without external media or AI keys", async () => {
+  staging();
+  const response = await prepare();
+  assert.equal(response.status, 200);
+  const data = await response.json(),
+    cookie = response.headers.get("set-cookie");
+  assert.ok(!JSON.stringify(data).includes(ticket));
+  assert.equal(dispatch, 0);
+  assert.match(cookie, /Max-Age=90; Secure; HttpOnly; SameSite=Strict/);
+  const invoke = (origin, token) =>
+    worker(
+      new Request(preview + "/.netlify/functions/wa-worker-background", {
+        method: "POST",
+        headers: { origin, cookie: token, "x-wa-dispatch": data.dispatch },
+      }),
+    );
+  const pair = cookie.split(";")[0];
+  await invoke(prod, pair);
+  await invoke(preview, "");
+  assert.equal(claims, 0);
+  await invoke(preview, pair);
+  await invoke(preview, pair);
+  assert.equal(claims, 1);
+  assert.equal(job.state, "ready");
+  assert.equal(job.progress, 100);
+  assert.equal(storage, 0);
+});
+test("preview refuses paid jobs and rejects another database before queueing", async () => {
+  staging();
+  assert.equal((await prepare("analyze")).status, 403);
+  process.env.NEXT_PUBLIC_SUPABASE_URL = "https://wrong.invalid";
+  assert.equal((await prepare()).status, 400);
+  assert.equal(queued, 0);
+});
+test("missing staging secret never falls back to a shared service role", async () => {
+  staging();
+  delete process.env.WA_STAGING_DB_SECRET;
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "placeholder";
+  assert.equal((await prepare()).status, 400);
+  assert.equal(queued, 0);
+});

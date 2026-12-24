@@ -55,10 +55,34 @@ export default function WhatsAppIntegrationPage() {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [selected, select] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
   async function run(body: object) {
+    setNotice("");
     setBusy(true);
     try {
-      await api(body);
+      const queued = await api(body);
+      if (queued.dispatch) {
+        const response = await fetch(
+          "/.netlify/functions/wa-worker-background",
+          {
+            method: "POST",
+            mode: "same-origin",
+            credentials: "same-origin",
+            redirect: "error",
+            headers: { "X-WA-Dispatch": queued.dispatch },
+            signal: AbortSignal.timeout(15000),
+          },
+        );
+        if (response.status !== 202)
+          throw new Error(
+            "Worker HTTP " +
+              response.status +
+              ". Refresh and check preview login before retrying.",
+          );
+        setNotice(
+          "Netlify HTTP 202 received. Check the job below for completion.",
+        );
+      }
       select([]);
       await refresh();
     } catch (e) {
@@ -72,6 +96,12 @@ export default function WhatsAppIntegrationPage() {
     setLoading(true);
     setError("");
     try {
+      if (
+        window.location.hostname.endsWith(".netlify.app") &&
+        getSupabaseConfig().url.replace(/\/$/, "") !==
+          "https://zxnyugtvsnznhybunrwe.supabase.co"
+      )
+        throw new Error("Staging database required.");
       const session = getStoredSession();
       if (!session) return window.location.replace("/");
       const profile = await getProfile(session);
@@ -181,6 +211,7 @@ export default function WhatsAppIntegrationPage() {
             {status.missing.join(", ")}
           </div>
         )}
+        {notice && <p role="status">{notice}</p>}
         {error && <div className="formError adminMessage">{error}</div>}
         <section className="adminPanel">
           <div className="adminPanelHead">

@@ -1,7 +1,9 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { randomUUID, createHmac, timingSafeEqual } from "node:crypto";
 import { getSupabaseConfig } from "../../../../auth";
 import {
   workerOrigin,
+  stagingRequest,
+  workerPath,
   bucket,
   checkSources,
   clean,
@@ -21,6 +23,7 @@ const json = (data: unknown, status = 200) =>
     headers: { "Cache-Control": "private, no-store" },
   });
 async function admin(req: Request) {
+  stagingRequest(req.url);
   const auth = req.headers.get("authorization");
   if (!auth?.startsWith("Bearer ")) return false;
   const { key, url } = getSupabaseConfig();
@@ -131,6 +134,9 @@ export async function POST(req: Request) {
     }
     if (!["download", "analyze"].includes(action))
       return json({ error: "Unknown action." }, 400);
+    const staging = stagingRequest(req.url);
+    if (staging && action !== "download")
+      return json({ error: "Staging is download-only." }, 403);
     if (action === "analyze") {
       if (b.confirmCost !== true)
         return json({ error: "Confirm paid analysis first." }, 400);
@@ -143,16 +149,30 @@ export async function POST(req: Request) {
         { error: "Group already running or complete. Refresh to view it." },
         409,
       );
-    try {
-      const r = await fetch(
-        origin + "/.netlify/functions/wa-worker-background",
-        {
-          method: "POST",
-          headers: { "x-wa-ticket": ticket },
-          redirect: "error",
-          signal: AbortSignal.timeout(10000),
-        },
+    if (staging) {
+      // Let the already authenticated browser make the protected same-origin
+      // request. Never forward its Netlify login cookie from the server.
+      const dispatch = randomUUID();
+      const response = json({ dispatch });
+      response.headers.append(
+        "Set-Cookie",
+        "__Secure-wa-" +
+          dispatch +
+          "=" +
+          ticket +
+          "; Path=" +
+          workerPath +
+          "; Max-Age=90; Secure; HttpOnly; SameSite=Strict",
       );
+      return response;
+    }
+    try {
+      const r = await fetch(origin + workerPath, {
+        method: "POST",
+        headers: { "x-wa-ticket": ticket },
+        redirect: "error",
+        signal: AbortSignal.timeout(10000),
+      });
       if (r.status !== 202) throw new Error();
     } catch {
       await db("rpc/wa_take", { capability: ticket, cancel_job: true }, "POST");

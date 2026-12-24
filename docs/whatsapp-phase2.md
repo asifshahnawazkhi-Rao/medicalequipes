@@ -36,8 +36,32 @@ Expect a private bucket, zero duplicate messages and both privileges false. Conf
 
 ## Environment isolation and release gates
 
-- Production only after approval. Set WA_WORKER_ORIGIN to https://www.medicalequipes.com. For PR 8 only, set the preview value to https://deploy-preview-8--cheerful-gecko-6b7ca8.netlify.app with a different signing key and isolated staging credentials. For other previews use their own numbered preview origin. Do not configure a shared fallback. Set neither origin nor server credentials for other contexts. Redeploy after changes.
+- Production only after approval. Set WA_WORKER_ORIGIN to https://www.medicalequipes.com. For PR 8 only, set the preview value to https://deploy-preview-8--cheerful-gecko-6b7ca8.netlify.app with a different signing key and isolated staging credentials. Other previews are intentionally denied by the Phase 2 worker. Do not configure a shared fallback. Set neither origin nor server credentials for other contexts. Redeploy after changes.
 - The exact origin must match the inbound admin request and worker request. Netlify CONTEXT and preview DEPLOY_PRIME_URL are also checked when available. Requests made via aliases, localhost or immutable deploy URLs fail closed. Always open the canonical dashboard. Keep production Supabase service credentials out of previews. Preview protection may return a login challenge to server-to-server dispatch. Keep protection enabled. If blocked, use an approved staging deployment with independent test data and authenticated Netlify access before declaring readiness.
-- Check Netlify deploy log for bundling wa-worker-background and deploy summary for deployed functions. In an isolated environment select one authorized test image and click Download only. Expect the admin work request to return 202, then wa_worker_claimed in the background function logs and a ready download job in SQL. Confirm the private object, then retry the same selection and check there is still one object. Do not log headers or request bodies. Check admin preview before expiry, then replay that URL after five minutes expecting 403. Test anonymous, signed-in non-admin, and other sessions separately. No production migration or paid AI needed for this smoke check.
+- Check Netlify deploy log for bundling wa-worker-background and deploy summary for deployed functions. Use the isolated test below. The production server path still requires HTTP 202 from Netlify. Do not log headers or request bodies. Check admin preview before expiry, then replay that URL after five minutes expecting 403. Test anonymous, signed-in non-admin, and other sessions separately. No production migration or paid AI needed for this smoke check.
 - Every job write rotates a database revision. A stale decision returns 409. Paid retries require explicit confirmation and can incur an additional charge if an earlier request completed upstream. No automatic AI retries.
 - Run `node --test tests/whatsapp*.mjs` on Node 24. For isolated two-connection tests run `node tests/wa-postgres.cjs` as a non-root user with initdb, postgres and pg_ctl on PATH and the pg package installed in a temporary directory referenced by NODE_PATH. The test creates a disposable local PostgreSQL cluster with stub storage and auth tables. It never uses a Supabase URL. These tests do not certify hosted Storage, actual Netlify dispatch, or OpenAI output quality.
+
+
+## PR 8 protected preview smoke test
+
+Never deploy with shared production credentials. Preserve production and isolate every secret from previews and non-production contexts first. Use a branch-specific value for feat/whatsapp-private-drafts only. A Netlify branch override can also reach branch deploys and permalinks. Restrict branch writers and use disposable staging credentials. The application only accepts the exact PR 8 preview origin for staging work.
+
+- NEXT_PUBLIC_SUPABASE_URL = https://zxnyugtvsnznhybunrwe.supabase.co
+- NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = staging publishable key
+- WA_STAGING_DB_SECRET = staging Supabase secret key, Functions only where available
+- WA_WORKER_ORIGIN = https://deploy-preview-8--cheerful-gecko-6b7ca8.netlify.app
+- WHATSAPP_ALLOWED_SENDERS = 15550100100
+- Keep SUPABASE_SERVICE_ROLE_KEY, production secrets, WhatsApp tokens and OPENAI_API_KEY out of this test. The Phase 1 webhook status is expected to be incomplete.
+
+Sign into the protected preview, then the staging admin account. Select only staging.synthetic.001 (synthetic pump) and click Download media only. The admin route returns 200 with a dispatch identifier and a 90-second HttpOnly worker-path cookie. The browser makes a same-origin POST so Netlify can check its existing login. Confirm the worker response is 202 and the logs contain wa_worker_claimed and wa_worker_finished with the same job ID. Check the database:
+
+~~~sql
+select id,kind,state,progress from public.wa_jobs
+where sources=array[(select id from public.whatsapp_messages where message_id='staging.synthetic.001')]
+order by created_at desc;
+~~~
+
+Expect download / ready / 100. No file for text. A login error or interrupted dispatch may leave a pending job. Refresh first. Retry is possible after 17 minutes. Do not share cookies, headers or raw network exports.
+
+Only after that passes add a separate WA_PREVIEW_SECRET (32 random bytes encoded as hex), WHATSAPP_PHONE_NUMBER_ID and WHATSAPP_ACCESS_TOKEN for a test-only Meta account. Use fresh test media IDs and synthetic messages without customer data. Check private object counts before, after and on repeating each download. Verify signed access as admin, viewer and anonymous. No paid analysis on staging.

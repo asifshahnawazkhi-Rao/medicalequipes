@@ -89,14 +89,51 @@ export function checkSources(rows: Source[], ids: string[]) {
 export function base() {
   return env("NEXT_PUBLIC_SUPABASE_URL").replace(/\/$/, "");
 }
+export const previewOrigin =
+  "https://deploy-preview-8--cheerful-gecko-6b7ca8.netlify.app";
+export const stagingDB = "https://zxnyugtvsnznhybunrwe.supabase.co";
+export const workerPath = "/.netlify/functions/wa-worker-background";
+
+export function stagingRequest(url: string) {
+  const origin = new URL(url).origin;
+  if (
+    origin === previewOrigin ||
+    process.env.CONTEXT === "deploy-preview" ||
+    origin.endsWith(".netlify.app")
+  ) {
+    if (
+      origin !== previewOrigin ||
+      workerOrigin(url) !== previewOrigin ||
+      base() !== stagingDB
+    )
+      throw new SafeError("Preview must use the isolated staging project.");
+    return true;
+  }
+  return false;
+}
+
 export async function service(path: string, init: RequestInit = {}) {
-  const key = env("SUPABASE_SERVICE_ROLE_KEY");
+  const staging = base() === stagingDB;
+  if (
+    (process.env.CONTEXT === "deploy-preview" && !staging) ||
+    (process.env.CONTEXT === "production" && staging)
+  )
+    throw new SafeError("Unexpected database context.");
+  const key = env(
+    staging ? "WA_STAGING_DB_SECRET" : "SUPABASE_SERVICE_ROLE_KEY",
+  );
   return fetch(base() + path, {
     cache: "no-store",
     redirect: "error",
     signal: AbortSignal.timeout(30000),
     ...init,
-    headers: { apikey: key, Authorization: "Bearer " + key, ...init.headers },
+    headers: {
+      apikey: key,
+      ...(key.startsWith("sb_secret_")
+        ? {}
+        : { Authorization: "Bearer " + key }),
+      ...init.headers,
+    },
   });
 }
 export async function db(path: string, body?: unknown, method = "PATCH") {
@@ -353,7 +390,7 @@ export async function work(ticket: string) {
     "POST",
   );
   if (!job) return;
-  console.info("wa_worker_claimed");
+  console.info("wa_worker_claimed", job.id);
   async function save(state: string, progress: number, extra: object = {}) {
     const [next] = await db(
       "wa_jobs?id=eq." + job.id + "&revision=eq." + job.revision,
@@ -361,8 +398,12 @@ export async function work(ticket: string) {
     );
     if (!next) throw new Error();
     job.revision = next.revision;
+    if (state === "ready" || state === "failed")
+      console.info("wa_worker_finished", job.id, state, progress);
   }
   try {
+    if (base() === stagingDB && job.kind !== "download")
+      throw new SafeError("Staging is download-only.");
     const rows = await sources(job.sources);
     checkSources(rows, job.sources);
     const content: unknown[] = [];
