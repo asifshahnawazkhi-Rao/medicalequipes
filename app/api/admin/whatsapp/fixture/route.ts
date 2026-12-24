@@ -9,8 +9,9 @@ export async function POST(req:Request){
  let step='environment'
  try {
   if(!stagingRequest(req.url) || new URL(req.url).origin!==previewOrigin ||
-    req.headers.get('origin')!==previewOrigin || req.headers.get('x-wa-test')!=='pr8' ||
-    process.env.WA_FIXTURE_BUILD!=='pr8' || (process.env.CONTEXT && process.env.CONTEXT!=='deploy-preview')) return reply({blocked:'preview context'},403)
+    req.headers.get('origin')!==previewOrigin || req.headers.get('x-wa-test')!=='pr8')return reply({blocked:'request origin'},403)
+  if(
+    process.env.WA_FIXTURE_BUILD!=='pr8' || (process.env.CONTEXT && process.env.CONTEXT!=='deploy-preview')) return reply({blocked:'preview context',build:process.env.WA_FIXTURE_BUILD},403)
   if(process.env.SUPABASE_SERVICE_ROLE_KEY ||
     process.env.META_APP_SECRET || process.env.WHATSAPP_BUSINESS_ACCOUNT_ID) return reply({blocked:'unexpected production settings'},403)
   if(

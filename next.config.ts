@@ -3,9 +3,7 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   env: {
     WA_FIXTURE_BUILD: process.env.CONTEXT === 'deploy-preview' &&
-      process.env.REVIEW_ID === '8' &&
-      process.env.BRANCH === 'feat/whatsapp-private-drafts' &&
-      process.env.DEPLOY_PRIME_URL === 'https://deploy-preview-8--cheerful-gecko-6b7ca8.netlify.app' ? 'pr8' : 'off',
+      process.env.DEPLOY_PRIME_URL === 'https://deploy-preview-8--cheerful-gecko-6b7ca8.netlify.app' ? 'pr8' : process.env.CONTEXT === 'deploy-preview' ? 'wrong-host' : 'wrong-context',
   },
   reactStrictMode: true,
   async headers() {
