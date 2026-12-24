@@ -12,12 +12,12 @@ import {
 Object.assign(process.env, {
   WHATSAPP_ACCESS_TOKEN: "mock",
   WHATSAPP_PHONE_NUMBER_ID: "11",
-  WHATSAPP_ALLOWED_SENDERS: "15550100100",
+  WHATSAPP_ALLOWED_SENDERS: "12025550183",
   SUPABASE_SERVICE_ROLE_KEY: "fake",
   NEXT_PUBLIC_SUPABASE_URL: "https://db.invalid",
   OPENAI_API_KEY: "mock",
 });
-const sender = "15550100100";
+const sender = "12025550183";
 const jpeg = Buffer.from("ffd8ff00ffd9", "hex"),
   pdf = Buffer.from("%PDF-1.4\n%%EOF");
 const product = (name) =>

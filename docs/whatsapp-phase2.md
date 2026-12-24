@@ -51,7 +51,7 @@ Never deploy with shared production credentials. Preserve production and isolate
 - NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = staging publishable key
 - WA_STAGING_DB_SECRET = staging Supabase secret key, Functions only where available
 - WA_WORKER_ORIGIN = https://deploy-preview-8--cheerful-gecko-6b7ca8.netlify.app
-- WHATSAPP_ALLOWED_SENDERS = 15550100100
+- WHATSAPP_ALLOWED_SENDERS = <authorized synthetic sender from the staging bootstrap>
 - Keep SUPABASE_SERVICE_ROLE_KEY, production secrets, WhatsApp tokens and OPENAI_API_KEY out of this test. The Phase 1 webhook status is expected to be incomplete.
 
 Sign into the protected preview, then the staging admin account. Select only staging.synthetic.001 (synthetic pump) and click Download media only. The admin route returns 200 with a dispatch identifier and a 90-second HttpOnly worker-path cookie. The browser makes a same-origin POST so Netlify can check its existing login. Confirm the worker response is 202 and the logs contain wa_worker_claimed and wa_worker_finished with the same job ID. Check the database:
