@@ -12,7 +12,7 @@ return {format:'module',shortCircuit:true,source:ts.transpile(src,{module:ts.Mod
 })
 const {POST}=await import('../app/api/admin/whatsapp/fixture/route.ts')
 const testPhone='12345678'
-Object.assign(process.env,{CONTEXT:'deploy-preview',WA_WORKER_ORIGIN:previewOrigin,NEXT_PUBLIC_SUPABASE_URL:stagingDB,NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:'mock',WA_STAGING_DB_SECRET:'mock',WA_PREVIEW_SECRET:'b'.repeat(64),WHATSAPP_PHONE_NUMBER_ID:testPhone,WHATSAPP_ALLOWED_SENDERS:'123',WHATSAPP_ACCESS_TOKEN:'mock'})
+Object.assign(process.env,{WA_FIXTURE_BUILD:'pr8',CONTEXT:'deploy-preview',WA_WORKER_ORIGIN:previewOrigin,NEXT_PUBLIC_SUPABASE_URL:stagingDB,NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:'mock',WA_STAGING_DB_SECRET:'mock',WA_PREVIEW_SECRET:'b'.repeat(64),WHATSAPP_PHONE_NUMBER_ID:testPhone,WHATSAPP_ALLOWED_SENDERS:'123',WHATSAPP_ACCESS_TOKEN:'mock'})
 const call=(auth=true)=>POST(new Request(previewOrigin+'/api/admin/whatsapp/fixture?action=jpg',{method:'POST',headers:{origin:previewOrigin,'x-wa-test':'pr8',...(auth?{authorization:'Bearer mock'}:{})}}))
 let uploads=0,writes=0,role='admin',code=200
 global.fetch=async(url,opts)=>{
