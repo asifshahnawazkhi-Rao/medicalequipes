@@ -42,16 +42,21 @@ async function admin(req: Request) {
   return p.ok && (await p.json())[0]?.role?.toLowerCase() === "admin";
 }
 // Temporary PR 8 diagnostic. Never accept a caller-provided Graph target.
-function diagnosticPreview(req: Request) {
-  return stagingRequest(req.url) && !!process.env.WA_STAGING_DB_SECRET?.trim()
-    && !process.env.SUPABASE_SERVICE_ROLE_KEY && !process.env.META_APP_SECRET
-    && !process.env.WHATSAPP_VERIFY_TOKEN && !process.env.OPENAI_API_KEY
-    && (!process.env.REVIEW_ID || process.env.REVIEW_ID === "8")
-    && (!process.env.BRANCH || process.env.BRANCH === "feat/whatsapp-private-drafts");
+function diagnosticBlock(req: Request) {
+  if (!stagingRequest(req.url)) return "Preview only.";
+  if (!process.env.WA_STAGING_DB_SECRET?.trim()) return "Staging database configuration missing.";
+  if (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.META_APP_SECRET ||
+      process.env.WHATSAPP_VERIFY_TOKEN || process.env.OPENAI_API_KEY)
+    return "Unexpected production or AI configuration in preview.";
+  if (process.env.REVIEW_ID && process.env.REVIEW_ID !== "8") return "Unexpected review ID.";
+  if (process.env.BRANCH && process.env.BRANCH !== "feat/whatsapp-private-drafts")
+    return "Unexpected preview branch.";
+  return "";
 }
 
 async function verifyMeta(req: Request) {
-  if (!diagnosticPreview(req)) return json({ error: "Preview only." }, 403);
+  const blocked = diagnosticBlock(req);
+  if (blocked) return json({ error: blocked }, 403);
   const phone = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim();
   const token = process.env.WHATSAPP_ACCESS_TOKEN?.trim();
   if (!token || !phone || !/^\d{10,20}$/.test(phone) || phone === "1421628727709945" ||
@@ -113,7 +118,7 @@ export async function POST(req: Request) {
         "whatsapp_messages?select=id,private_media&order=created_at.desc&limit=100",
       );
       return json({
-        ...(diagnosticPreview(req) ? { canVerifyMeta: true } : {}),
+        ...(stagingRequest(req.url) ? { metaBlock: diagnosticBlock(req) } : {}),
         jobs,
         media: Object.fromEntries(
           mediaRows.map((r: { id: string; private_media: string | null }) => [

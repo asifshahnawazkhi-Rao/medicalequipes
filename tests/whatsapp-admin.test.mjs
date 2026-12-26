@@ -327,3 +327,11 @@ test("diagnostic stops before production when the test number differs", async t 
   assert.match((await (await prepare("verifyMeta")).json()).result, /BLOCKED/);
   assert.equal(calls.length, 2);
 });
+test("unexpected AI configuration disables preview checks before Graph", async t => {
+  const calls = diagnosticSetup(t, []);
+  process.env.OPENAI_API_KEY = "fake-only";
+  const res = await prepare("verifyMeta");
+  assert.equal(res.status, 403);
+  assert.equal(calls.length, 0);
+  assert.doesNotMatch(await res.text(), /fake-only/);
+});

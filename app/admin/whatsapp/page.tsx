@@ -56,7 +56,7 @@ export default function WhatsAppIntegrationPage() {
   const [selected, select] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
-  const [canVerify, setCanVerify] = useState(false);
+  const [metaBlock, setMetaBlock] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [report, setReport] = useState("");
   async function verifyMeta() {
@@ -130,7 +130,7 @@ export default function WhatsAppIntegrationPage() {
         }),
         api({ action: "list", ids: [] }).catch(() => null),
       ]);
-      setCanVerify(work?.canVerifyMeta === true);
+      setMetaBlock(typeof work?.metaBlock === "string" ? work.metaBlock : null);
       setJobs(work?.jobs ?? []);
       if (!work)
         setError(
@@ -227,13 +227,13 @@ export default function WhatsAppIntegrationPage() {
             {status.missing.join(", ")}
           </div>
         )}
-        {canVerify && (
+        {metaBlock !== null && (
           <section className="adminPanel" aria-label="PR 8 staging diagnostics">
-            <button type="button" disabled={checking || busy || loading} onClick={verifyMeta}>
+            <button type="button" disabled={!!metaBlock || checking || busy || loading} onClick={verifyMeta}>
               {checking ? "Checking Meta…" : "Verify Meta Access"}
             </button>
             <p>Staging only · Graph v25.0 · Read-only metadata checks. No messages sent.</p>
-            <p role="status">{report}</p>
+            <p role="status">{metaBlock || report}</p>
           </section>
         )}
         {notice && <p role="status">{notice}</p>}
