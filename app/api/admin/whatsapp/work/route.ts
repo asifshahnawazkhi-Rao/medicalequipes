@@ -41,6 +41,60 @@ async function admin(req: Request) {
   );
   return p.ok && (await p.json())[0]?.role?.toLowerCase() === "admin";
 }
+// Temporary PR 8 diagnostic. Never accept a caller-provided Graph target.
+function diagnosticPreview(req: Request) {
+  return stagingRequest(req.url) && !!process.env.WA_STAGING_DB_SECRET?.trim()
+    && !process.env.SUPABASE_SERVICE_ROLE_KEY && !process.env.META_APP_SECRET
+    && !process.env.WHATSAPP_VERIFY_TOKEN && !process.env.OPENAI_API_KEY
+    && (!process.env.REVIEW_ID || process.env.REVIEW_ID === "8")
+    && (!process.env.BRANCH || process.env.BRANCH === "feat/whatsapp-private-drafts");
+}
+
+async function verifyMeta(req: Request) {
+  if (!diagnosticPreview(req)) return json({ error: "Preview only." }, 403);
+  const phone = "1519598307911861";
+  const token = process.env.WHATSAPP_ACCESS_TOKEN?.trim();
+  if (!token || process.env.WHATSAPP_PHONE_NUMBER_ID !== phone ||
+      (process.env.WHATSAPP_BUSINESS_ACCOUNT_ID &&
+       process.env.WHATSAPP_BUSINESS_ACCOUNT_ID !== "4721676564734763"))
+    return json({ error: "Check staging Meta configuration." }, 409);
+
+  const signal = AbortSignal.timeout(12000);
+  const checks: string[] = [];
+  async function read(target: string, fields: string, label: string) {
+    const res = await fetch("https://graph.facebook.com/v25.0/" + target + "?fields=" + fields, {
+      method: "GET", cache: "no-store", redirect: "error", signal,
+      headers: { Authorization: "Bearer " + token },
+    });
+    const data = await res.json();
+    const code = data?.error?.code;
+    const sub = data?.error?.error_subcode;
+    checks.push(label + " HTTP " + res.status +
+      (Number.isInteger(code) ? " code " + code + (Number.isInteger(sub) ? "/" + sub : "") : ""));
+    return { data, status: res.status };
+  }
+  const report = (result: string) => json({ checks, result });
+  try {
+    const me = await read("me", "id", "Identity");
+    if (me.status !== 200 || me.data?.id !== "122102642391594818" || me.data.error)
+      return report("BLOCKED: Staging identity not confirmed.");
+    const fields = "id,display_phone_number,verified_name";
+    const test = await read(phone, fields, "Staging");
+    if (test.status !== 200 || test.data?.id !== phone || test.data.error ||
+        typeof test.data.display_phone_number !== "string" || !test.data.verified_name)
+      return report("BLOCKED: Test phone metadata not confirmed.");
+    const prod = await read("1421628727709945", fields, "Production");
+    if (prod.status === 200 || prod.data?.id || prod.data?.display_phone_number)
+      return report("FAIL: Unexpected production read. Stop testing.");
+    if (prod.status === 400 && prod.data?.error?.code === 100 &&
+        prod.data.error.error_subcode === 33)
+      return report("Production metadata unavailable. Messaging isolation remains unverified.");
+    return report("BLOCKED: Inconclusive production response.");
+  } catch {
+    return report("BLOCKED: Meta request failed or timed out.");
+  }
+}
+
 export async function POST(req: Request) {
   try {
     if (!(await admin(req)))
@@ -48,6 +102,7 @@ export async function POST(req: Request) {
     const b = await req.json().catch(() => null);
     if (!b) return json({ error: "Invalid request." }, 400);
     const action = b.action;
+    if (action === "verifyMeta") return await verifyMeta(req);
     if (action === "list") {
       const jobs: Job[] = await db(
         "wa_jobs?select=id,revision,kind,sources,state,progress,error,drafts,updated_at&order=updated_at.desc&limit=100",
@@ -56,6 +111,7 @@ export async function POST(req: Request) {
         "whatsapp_messages?select=id,private_media&order=created_at.desc&limit=100",
       );
       return json({
+        ...(diagnosticPreview(req) ? { canVerifyMeta: true } : {}),
         jobs,
         media: Object.fromEntries(
           mediaRows.map((r: { id: string; private_media: string | null }) => [

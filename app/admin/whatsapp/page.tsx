@@ -56,6 +56,21 @@ export default function WhatsAppIntegrationPage() {
   const [selected, select] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [canVerify, setCanVerify] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [report, setReport] = useState("");
+  async function verifyMeta() {
+    setChecking(true);
+    setReport("");
+    try {
+      const data = await api({ action: "verifyMeta" });
+      setReport([...data.checks, data.result].join(" · "));
+    } catch {
+      setReport("Verification blocked. Check staging configuration and admin access.");
+    } finally {
+      setChecking(false);
+    }
+  }
   async function run(body: object) {
     setNotice("");
     setBusy(true);
@@ -115,6 +130,7 @@ export default function WhatsAppIntegrationPage() {
         }),
         api({ action: "list", ids: [] }).catch(() => null),
       ]);
+      setCanVerify(work?.canVerifyMeta === true);
       setJobs(work?.jobs ?? []);
       if (!work)
         setError(
@@ -210,6 +226,15 @@ export default function WhatsAppIntegrationPage() {
             Netlify environment variables are incomplete:{" "}
             {status.missing.join(", ")}
           </div>
+        )}
+        {canVerify && (
+          <section className="adminPanel" aria-label="PR 8 staging diagnostics">
+            <button type="button" disabled={checking || busy || loading} onClick={verifyMeta}>
+              {checking ? "Checking Meta…" : "Verify Meta Access"}
+            </button>
+            <p>Staging only · Graph v25.0 · Read-only metadata checks. No messages sent.</p>
+            <p role="status">{report}</p>
+          </section>
         )}
         {notice && <p role="status">{notice}</p>}
         {error && <div className="formError adminMessage">{error}</div>}

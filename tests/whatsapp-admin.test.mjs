@@ -268,3 +268,54 @@ test("missing staging secret never falls back to a shared service role", async (
   assert.equal((await prepare()).status, 400);
   assert.equal(queued, 0);
 });
+
+function diagnosticSetup(t, responses) {
+  staging();
+  process.env.WHATSAPP_PHONE_NUMBER_ID = "1519598307911861";
+  process.env.WHATSAPP_ACCESS_TOKEN = "mock-only";
+  const calls = [];
+  const original = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    if (!url.startsWith("https://graph.facebook.com/")) return original(url, opts);
+    calls.push([url, opts.method, opts.redirect]);
+    const [status, data] = responses.shift();
+    return Response.json(data, { status });
+  });
+  return calls;
+}
+const expectedReads = () => [
+  [200, { id: "122102642391594818" }],
+  [200, { id: "1519598307911861", display_phone_number: "private", verified_name: "Test" }],
+];
+test("diagnostic checks fixed v25 GET targets without returning raw data", async (t) => {
+  const calls = diagnosticSetup(t, [...expectedReads(),
+    [400, { error: { code: 100, error_subcode: 33, message: "private" } }]]);
+  const data = await (await prepare("verifyMeta")).json();
+  assert.match(data.result, /unverified/);
+  assert.match(data.checks[2], /400 code 100\/33/);
+  assert.doesNotMatch(JSON.stringify(data), /private|mock-only|122102642391594818/);
+  assert.deepEqual(calls, ["me", "1519598307911861", "1421628727709945"].map(
+    x => ["https://graph.facebook.com/v25.0/" + x + "?fields=id" +
+      (x === "me" ? "" : ",display_phone_number,verified_name"), "GET", "error"]));
+});
+test("diagnostic rejects production, viewer and wrong configured phone", async t => {
+  assert.equal((await submit("verifyMeta")).status, 403);
+  const calls = diagnosticSetup(t, []);
+  role = "viewer";
+  assert.equal((await prepare("verifyMeta")).status, 403);
+  role = "admin";
+  process.env.WHATSAPP_PHONE_NUMBER_ID = "wrong";
+  assert.equal((await prepare("verifyMeta")).status, 409);
+  assert.equal(calls.length, 0);
+});
+test("diagnostic stops at wrong identity", async t => {
+  const calls = diagnosticSetup(t, [[200, {id:"wrong"}]]);
+  assert.match((await (await prepare("verifyMeta")).json()).result, /BLOCKED/);
+  assert.equal(calls.length, 1);
+});
+test("diagnostic fails on production metadata and hides response", async t => {
+  diagnosticSetup(t, [...expectedReads(), [200, {id:"private"}]]);
+  const data = await (await prepare("verifyMeta")).json();
+  assert.match(data.result, /FAIL/);
+  assert.doesNotMatch(JSON.stringify(data), /private/);
+});
