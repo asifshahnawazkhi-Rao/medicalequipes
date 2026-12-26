@@ -52,9 +52,9 @@ function diagnosticPreview(req: Request) {
 
 async function verifyMeta(req: Request) {
   if (!diagnosticPreview(req)) return json({ error: "Preview only." }, 403);
-  const phone = "1519598307911861";
+  const phone = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim();
   const token = process.env.WHATSAPP_ACCESS_TOKEN?.trim();
-  if (!token || process.env.WHATSAPP_PHONE_NUMBER_ID !== phone ||
+  if (!token || !phone || !/^\d{10,20}$/.test(phone) || phone === "1421628727709945" ||
       (process.env.WHATSAPP_BUSINESS_ACCOUNT_ID &&
        process.env.WHATSAPP_BUSINESS_ACCOUNT_ID !== "4721676564734763"))
     return json({ error: "Check staging Meta configuration." }, 409);
@@ -81,7 +81,9 @@ async function verifyMeta(req: Request) {
     const fields = "id,display_phone_number,verified_name";
     const test = await read(phone, fields, "Staging");
     if (test.status !== 200 || test.data?.id !== phone || test.data.error ||
-        typeof test.data.display_phone_number !== "string" || !test.data.verified_name)
+        typeof test.data.display_phone_number !== "string" ||
+        test.data.display_phone_number.replace(/\D/g, "") !== "15551997839" ||
+        test.data.verified_name !== "Test Number")
       return report("BLOCKED: Test phone metadata not confirmed.");
     const prod = await read("1421628727709945", fields, "Production");
     if (prod.status === 200 || prod.data?.id || prod.data?.display_phone_number)

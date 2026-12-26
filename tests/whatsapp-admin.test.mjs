@@ -271,7 +271,7 @@ test("missing staging secret never falls back to a shared service role", async (
 
 function diagnosticSetup(t, responses) {
   staging();
-  process.env.WHATSAPP_PHONE_NUMBER_ID = "1519598307911861";
+  process.env.WHATSAPP_PHONE_NUMBER_ID = "1111111111111111";
   process.env.WHATSAPP_ACCESS_TOKEN = "mock-only";
   const calls = [];
   const original = globalThis.fetch;
@@ -285,7 +285,7 @@ function diagnosticSetup(t, responses) {
 }
 const expectedReads = () => [
   [200, { id: "122102642391594818" }],
-  [200, { id: "1519598307911861", display_phone_number: "private", verified_name: "Test" }],
+  [200, { id: "1111111111111111", display_phone_number: "+1 555-199-7839", verified_name: "Test Number" }],
 ];
 test("diagnostic checks fixed v25 GET targets without returning raw data", async (t) => {
   const calls = diagnosticSetup(t, [...expectedReads(),
@@ -294,7 +294,7 @@ test("diagnostic checks fixed v25 GET targets without returning raw data", async
   assert.match(data.result, /unverified/);
   assert.match(data.checks[2], /400 code 100\/33/);
   assert.doesNotMatch(JSON.stringify(data), /private|mock-only|122102642391594818/);
-  assert.deepEqual(calls, ["me", "1519598307911861", "1421628727709945"].map(
+  assert.deepEqual(calls, ["me", "1111111111111111", "1421628727709945"].map(
     x => ["https://graph.facebook.com/v25.0/" + x + "?fields=id" +
       (x === "me" ? "" : ",display_phone_number,verified_name"), "GET", "error"]));
 });
@@ -318,4 +318,12 @@ test("diagnostic fails on production metadata and hides response", async t => {
   const data = await (await prepare("verifyMeta")).json();
   assert.match(data.result, /FAIL/);
   assert.doesNotMatch(JSON.stringify(data), /private/);
+});
+
+test("diagnostic stops before production when the test number differs", async t => {
+  const responses = expectedReads();
+  responses[1][1].display_phone_number = "wrong";
+  const calls = diagnosticSetup(t, responses);
+  assert.match((await (await prepare("verifyMeta")).json()).result, /BLOCKED/);
+  assert.equal(calls.length, 2);
 });
