@@ -335,3 +335,20 @@ test("unexpected AI configuration disables preview checks before Graph", async t
   assert.equal(calls.length, 0);
   assert.doesNotMatch(await res.text(), /fake-only/);
 });
+test("Netlify gateway alias performs only the three Meta reads", async t => {
+  const calls = diagnosticSetup(t, [...expectedReads(), [400, {error:{code:100,error_subcode:33}}]]);
+  process.env.OPENAI_API_KEY = process.env.NETLIFY_AI_GATEWAY_KEY = "synthetic-gateway";
+  try {
+    const data = await (await prepare("verifyMeta")).json();
+    assert.match(data.result, /unverified/);
+    assert.equal(calls.length, 3);
+    assert.doesNotMatch(JSON.stringify(data), /synthetic-gateway/);
+    process.env.META_APP_SECRET = "mock";
+    assert.equal((await prepare("verifyMeta")).status, 403);
+    assert.equal(calls.length, 3);
+  } finally {
+    delete process.env.META_APP_SECRET;
+    delete process.env.NETLIFY_AI_GATEWAY_KEY;
+    delete process.env.OPENAI_API_KEY;
+  }
+});

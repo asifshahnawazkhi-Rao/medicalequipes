@@ -45,9 +45,14 @@ async function admin(req: Request) {
 function diagnosticBlock(req: Request) {
   if (!stagingRequest(req.url)) return "Preview only.";
   if (!process.env.WA_STAGING_DB_SECRET?.trim()) return "Staging database configuration missing.";
-  if (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.META_APP_SECRET ||
-      process.env.WHATSAPP_VERIFY_TOKEN || process.env.OPENAI_API_KEY)
-    return "Unexpected production or AI configuration in preview.";
+  for (const name of ["SUPABASE_SERVICE_ROLE_KEY", "META_APP_SECRET", "WHATSAPP_VERIFY_TOKEN"]) {
+    if (process.env[name]?.trim()) return "Unexpected preview configuration: " + name;
+  }
+  // Netlify supplies a gateway alias even without a project OpenAI key.
+  // Never call the gateway. Reject any independently configured AI key.
+  if (process.env.OPENAI_API_KEY &&
+      process.env.OPENAI_API_KEY !== process.env.NETLIFY_AI_GATEWAY_KEY)
+    return "Unrecognized AI configuration in preview.";
   if (process.env.REVIEW_ID && process.env.REVIEW_ID !== "8") return "Unexpected review ID.";
   if (process.env.BRANCH && process.env.BRANCH !== "feat/whatsapp-private-drafts")
     return "Unexpected preview branch.";
