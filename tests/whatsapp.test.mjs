@@ -5,7 +5,7 @@ import { createHmac } from "node:crypto";
 import { POST } from "../app/api/whatsapp-webhook/route.ts";
 
 const secret = "synthetic-only";
-const sender = "15550100100";
+const sender = "12025550183";
 Object.assign(process.env, {
   META_APP_SECRET: secret, WHATSAPP_ALLOWED_SENDERS: sender,
   WHATSAPP_BUSINESS_ACCOUNT_ID: "71", WHATSAPP_PHONE_NUMBER_ID: "72",
