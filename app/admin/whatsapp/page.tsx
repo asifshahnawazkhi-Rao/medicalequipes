@@ -59,6 +59,27 @@ export default function WhatsAppIntegrationPage() {
   const [metaBlock, setMetaBlock] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [report, setReport] = useState("");
+  const [expiryTest,setExpiryTest]=useState("");
+  async function checkExpiry(){
+    const {url}=await api({action:"preview",ids:selected});
+    const token=getStoredSession()?.access_token;
+    const read=async()=> (await fetch(url,{cache:"no-store",headers:{Authorization:"Bearer "+token}})).status;
+    const initial=await read();
+    setExpiryTest("Initial HTTP "+initial+" · waiting 305s");
+    setTimeout(async()=>setExpiryTest("Initial HTTP "+initial+" · after 305s HTTP "+await read()),305000);
+  }
+  async function testFile(action:string,kind:string){
+    setChecking(true);
+    try {
+      const body = action === "fixture8"
+        ? { action, kind, ticket: (await api({action:"authorizeFixture8",kind})).ticket }
+        : { action, kind };
+      setReport(JSON.stringify(await api(body)));
+      await refresh();
+    }
+    catch(e){setReport((e as Error).message);}
+    finally{setChecking(false);}
+  }
   async function verifyMeta() {
     setChecking(true);
     setReport("");
@@ -233,6 +254,12 @@ export default function WhatsAppIntegrationPage() {
               {checking ? "Checking Meta…" : "Verify Meta Access"}
             </button>
             <p>Staging only · Graph v25.0 · Read-only metadata checks. No messages sent.</p>
+            {["jpeg","pdf"].map(kind=><div key={kind}>
+              <button disabled={!!metaBlock||checking||busy} onClick={()=>testFile("fixture8",kind)}>Stage {kind}</button>
+              <button disabled={!!metaBlock||checking||busy} onClick={()=>testFile("audit8",kind)}>Audit {kind}</button>
+            </div>)}
+            <button disabled={!!metaBlock||selected.length!==1} onClick={checkExpiry}>Check 5 minute expiry</button>
+            <p>{expiryTest}</p>
             <p role="status">{metaBlock || report}</p>
           </section>
         )}

@@ -1,4 +1,4 @@
-import { work, uuid, workerOrigin, stagingRequest } from "../../lib/wa";
+import { fixtureWindowOpen, db, work, uuid, workerOrigin, stagingRequest } from "../../lib/wa";
 
 // Opaque, one-use capability issued by the admin endpoint. No inputs from
 // this request except the ticket may select data or start a paid operation.
@@ -21,6 +21,10 @@ export default async function handler(request: Request) {
     }
     if (!uuid.test(ticket)) return;
     await work(ticket);
+    if(stagingRequest(request.url) && fixtureWindowOpen()){
+      const replay=await db("rpc/wa_take",{capability:ticket,cancel_job:false},"POST");
+      console.info(replay.length===0?"wa_staging_replay_denied":"wa_staging_replay_unexpected");
+    }
   } catch {
     console.error("wa_worker_configuration_or_database_error");
   }
