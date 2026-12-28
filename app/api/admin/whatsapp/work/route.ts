@@ -116,7 +116,7 @@ async function verifyMeta(req: Request) {
   }
 }
 
-const fixturePhone = "1519598307911861";
+const fixturePhoneHash = "5a3219944ced0e6398f615d70867ef8a3c2dbba5983bda7af6f6d8b182624583";
 
 function fixtureAllowed(req: Request) {
   const e = process.env;
@@ -128,7 +128,7 @@ function fixtureAllowed(req: Request) {
     e.BRANCH === "feat/whatsapp-private-drafts" &&
     e.DEPLOY_PRIME_URL === previewOrigin && e.WA_WORKER_ORIGIN === previewOrigin &&
     e.META_APP_ID === "1709763133834569" &&
-    e.WHATSAPP_PHONE_NUMBER_ID === fixturePhone &&
+    createHash("sha256").update(e.WHATSAPP_PHONE_NUMBER_ID || "").digest("hex") === fixturePhoneHash &&
     isStagingAccount(e.WHATSAPP_BUSINESS_ACCOUNT_ID || "") &&
     !!e.WHATSAPP_ACCESS_TOKEN?.trim() && !!e.WHATSAPP_ALLOWED_SENDERS?.trim() &&
     /^[a-f0-9]{64}$/i.test(e.WA_PREVIEW_SECRET || "") && !diagnosticBlock(req);
@@ -196,6 +196,7 @@ async function fixture(req: Request, body: Record<string, unknown>) {
     return json(info);
   }
   if(row) return json({error:"Already reserved."},409);
+  const fixturePhone = env("WHATSAPP_PHONE_NUMBER_ID");
   const gate=await (await verifyMeta(req)).json();
   if(!gate.result?.startsWith("Production metadata unavailable.")) return json({error:"Preflight blocked."},403);
   if (!fixtureAllowed(req) || Date.now() >= expires) return denied();
