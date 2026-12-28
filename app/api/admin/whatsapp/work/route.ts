@@ -1,4 +1,4 @@
-import { randomUUID, createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, createHmac, timingSafeEqual } from "node:crypto";
 import { getSupabaseConfig } from "../../../../auth";
 import {
   workerOrigin,
@@ -59,6 +59,12 @@ function diagnosticBlock(req: Request) {
   return "";
 }
 
+// Pin the approved test account without embedding its configured value in the repository.
+function isStagingAccount(id: string) {
+  return createHash("sha256").update(id).digest("hex") ===
+    "02d7e6429495f83e5bcc1465020926726ca08912ad3c245321d86bc260dcd924";
+}
+
 async function verifyMeta(req: Request) {
   const blocked = diagnosticBlock(req);
   if (blocked) return json({ error: blocked }, 403);
@@ -66,7 +72,7 @@ async function verifyMeta(req: Request) {
   const token = process.env.WHATSAPP_ACCESS_TOKEN?.trim();
   if (!token || !phone || !/^\d{10,20}$/.test(phone) || phone === "1421628727709945" ||
       (process.env.WHATSAPP_BUSINESS_ACCOUNT_ID &&
-       process.env.WHATSAPP_BUSINESS_ACCOUNT_ID !== "4721676564734763"))
+       !isStagingAccount(process.env.WHATSAPP_BUSINESS_ACCOUNT_ID)))
     return json({ error: "Check staging Meta configuration." }, 409);
 
   const signal = AbortSignal.timeout(12000);
