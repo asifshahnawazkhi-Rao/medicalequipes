@@ -471,12 +471,3 @@ export function workerOrigin(requestUrl: string) {
     );
   return configured;
 }
-
-// Temporary PR 8 approval. Only a separately reviewed source change can enable it.
-export const approvedFixtureStart: number | null = Date.UTC(2026,11,28,8,17,30);
-export const fixtureDeadline = (approvedFixtureStart ?? 0) + 15 * 60_000;
-export function fixtureWindowOpen() {
-  const now = Date.now();
-  return approvedFixtureStart !== null && Number.isSafeInteger(approvedFixtureStart) &&
-    now >= approvedFixtureStart && now < fixtureDeadline;
-}
