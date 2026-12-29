@@ -281,6 +281,12 @@ export default function WhatsAppIntegrationPage() {
             Latest 100 messages · newest received first. Select related sources
             together. Only analysis sends selected content to OpenAI.
           </p>
+          <details>
+            <summary>Attach vendor details to forwarded products</summary>
+            <p>Select one vendor’s files and one separate two-line message from the same authorized sender.</p>
+            <pre>{"Vendor: Example Dealer\nPhone: +1 202 555 0116"}</pre>
+            <p>Verify the vendor before approval. The forwarding number cannot be used as the vendor number.</p>
+          </details>
           {messages.map((m) => (
             <article
               key={m.id}

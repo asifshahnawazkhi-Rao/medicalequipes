@@ -77,7 +77,7 @@ beforeEach((t) => {
           id,
           message_type: "text",
           text_body: "test",
-          sender_phone: "123",
+          sender_phone: process.env.WHATSAPP_ALLOWED_SENDERS==="12025550123"?"12025550123":"123",
           is_authorized_sender: true,
           private_media: "1.jpeg",
           media_mime_type: "image/jpeg",
@@ -511,4 +511,10 @@ test("Netlify PR checkout ref differs from Git HEAD, pin only the exact PR8 sour
      assert.equal(await pin({[key]:""}),"disabled");
    }
  } finally {for(const k of Object.keys(build))if(old[k]===undefined)delete process.env[k];else process.env[k]=old[k]}
+});
+test("direct review refuses forwarding number even after manual input",async()=>{
+ process.env.WHATSAPP_ALLOWED_SENDERS="12025550123";
+ const r=await decision("+12025550123");
+ assert.equal(r.status,400);assert.match((await r.json()).error,/forwarding/);
+ assert.equal(searches.length,0);
 });

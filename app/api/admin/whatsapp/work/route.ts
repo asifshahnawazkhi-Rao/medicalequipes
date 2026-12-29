@@ -7,7 +7,7 @@ import {
   workerPath,
   bucket,
   checkSources,
-  clean, classify, productKey, fields, attachSources, previewOrigin,
+  isForwarder, requireMediaIsolation, clean, classify, productKey, fields, attachSources, previewOrigin,
   db,
   env,
   SafeError,
@@ -171,6 +171,7 @@ export async function POST(req: Request) {
         if (!d || d.status!=="approved" || !registration || d.matchedSellerId ||
             registration.phone!==sellerPhone(d.info.contact) || b.confirm!==true)
           throw new SafeError("Approve a seller draft and confirm registration.");
+        if(isForwarder(registration.phone,rows)) throw new SafeError("Enter the actual vendor phone.");
         const company = registration.company || registration.person;
         if (!company) throw new SafeError("Add a seller or company name and approve again.");
         // Always insert with the signed-in admin session, subject to staging RLS.
@@ -244,6 +245,9 @@ export async function POST(req: Request) {
         if (action === "approve") {
           const phone = sellerPhone(draft.info.contact);
           if (!phone) throw new SafeError("Enter one valid seller phone with country code or a local Pakistan number.");
+          const originals=await sources(job.sources);
+          checkSources(originals,job.sources);
+          if(isForwarder(phone,originals)) throw new SafeError("Enter the actual vendor phone, not the forwarding number.");
           const matches = await db("rpc/wa_seller_match", { p_phone: phone }, "POST");
           if (!Array.isArray(matches) || matches.length > 1 ||
               (matches.length && (!uuid.test(matches[0]?.id) ||
@@ -310,6 +314,7 @@ export async function POST(req: Request) {
     const staging = stagingRequest(req.url);
     if (staging && action !== "download")
       return json({ error: "Staging is download-only." }, 403);
+    if (staging && rows.some(r=>r.message_type!=="text" && !r.private_media)) requireMediaIsolation();
     if (action === "analyze") {
       if (b.confirmCost !== true)
         return json({ error: "Confirm paid analysis first." }, 400);

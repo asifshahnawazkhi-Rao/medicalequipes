@@ -10,6 +10,7 @@ import {
   media,
 } from "../lib/wa.ts";
 Object.assign(process.env, {
+  WHATSAPP_BUSINESS_ACCOUNT_ID:"test-account",
   WHATSAPP_ACCESS_TOKEN: "mock",
   WHATSAPP_PHONE_NUMBER_ID: "11",
   WHATSAPP_ALLOWED_SENDERS: "12025550183",
@@ -23,7 +24,10 @@ const jpeg=readFileSync(new URL("../offline-gateway/sample.jpeg",import.meta.url
 const product = (name) =>
   Object.fromEntries(fields.map((f) => [f, f === "name" ? name : ""]));
 function row(type = "text", text = "Pump") {
+  const message_id=randomUUID(), image=type==="image", bytes=image?jpeg:pdf;
+  const part={id:image?"13":"14",mime_type:image?"image/jpeg":"application/pdf",sha256:createHash("sha256").update(bytes).digest("base64")};
   return {
+    message_id,raw_event:{entry:[{id:"test-account",changes:[{value:{metadata:{phone_number_id:"11"},messages:[{id:message_id,from:sender,type,[type]:part}]}}]}]},
     id: randomUUID(),
     message_type: type,
     text_body: text,
@@ -82,6 +86,7 @@ beforeEach((t) => {
     if (path.startsWith("/storage/")) {
       if (init.method === "POST") {
         files.set(path, init.body);
+        if(fail==="corrupt") files.get(path)[75]^=1;
         return Response.json({});
       }
       return files.has(path)
@@ -272,4 +277,97 @@ test("PDF multiple items and stable source chronology",async()=>{
  assert.deepEqual(job.drafts.map(d=>d.info.name),["Scope","Pump","Bed"]);
  assert.deepEqual(job.drafts.map(d=>d.sourceDates[0].sequence),[1,2,2]);
  assert.ok(Buffer.from([...files.values()][0]).equals(pdf));
+});
+
+test("unverified staging isolation fails before any Meta request",async()=>{
+ const old=process.env.NEXT_PUBLIC_SUPABASE_URL;
+ try {
+   process.env.NEXT_PUBLIC_SUPABASE_URL="https://zxnyugtvsnznhybunrwe.supabase.co";
+   await assert.rejects(download("13","image/jpeg"),/isolation/);
+   assert.equal(calls+downloads+ai.length,0);
+ } finally {process.env.NEXT_PUBLIC_SUPABASE_URL=old}
+});
+for(const type of ["image","document"]){
+ test(type+" cache substitution fails without contacting Meta or AI",async()=>{
+   const bytes=Buffer.from(type==="image"?jpeg:pdf);bytes[75]^=1;
+   const path=type==="image"?"13.jpeg":"14.pdf";
+   files.set("/storage/v1/object/wa-private/"+path,bytes);
+   await assert.rejects(media({...row(type),private_media:path}),/integrity/);
+   assert.equal(calls+downloads+ai.length,0);
+ });
+ test(type+" rejects a webhook with a different phone before lookup",async()=>{
+   const source=row(type);source.raw_event.entry[0].changes[0].value.metadata.phone_number_id="22";
+   await assert.rejects(media(source),/digest/);
+   assert.equal(calls+downloads+ai.length,0);
+ });
+ test(type+" rejects mismatched webhook hash even with consistent Meta response",async()=>{
+   const source=row(type);source.raw_event.entry[0].changes[0].value.messages[0][type].sha256="wrong";
+   await assert.rejects(media(source),/integrity/);assert.equal(files.size,0);
+ });
+ test(type+" checks private read-back before AI",async()=>{
+   rows=[row(type)];fail="corrupt";await work(ticket);
+   assert.equal(job.state,"failed");assert.equal(ai.length,0);
+ });
+}
+test("authorized vendor note attached to both PDF products independently of model refs",async()=>{
+ rows=[row("document",null),row("text","Vendor: Synthetic Vendor\nPhone: +1 202 555 0123")];
+ outputs=["Printer","Pump"].map(n=>({...product(n),contact:"+"+sender,company:"Manufacturer",refs:[1]}));
+ await work(ticket);
+ assert.equal(job.drafts.length,2);
+ for(const d of job.drafts){
+   assert.deepEqual(d.refs,job.sources);assert.equal(d.info.seller,"Synthetic Vendor");
+   assert.equal(d.info.contact,"+1 202 555 0123");assert.equal(d.info.company,"");
+   assert.equal(d.status,"review");assert.equal(d.sourceDates.length,2);
+ }
+ assert.ok(!JSON.stringify(ai).includes("555 0123"));
+});
+test("model cannot turn forwarder into vendor",async()=>{
+ outputs=[{...product("Monitor"),contact:"+"+sender}];await work(ticket);
+ assert.equal(job.drafts[0].info.contact,"");
+});
+test("conflicting vendor notes require manual resolution",async()=>{
+ rows=[row("image"),row("text","Vendor: A\nPhone: +12025550110"),row("text","Vendor: B\nPhone: +12025550111")];
+ outputs=[{...product("Printer"),contact:"+12025550110"}];await work(ticket);
+ assert.equal(job.drafts[0].info.contact,"");assert.match(job.drafts[0].info.uncertain,/vendor/);
+});
+
+test("out of range OCR references cannot associate unrelated media",async()=>{
+ outputs=[{...product("Pump"),refs:[99]}];await work(ticket);
+ assert.equal(job.state,"failed");assert.equal(job.drafts,undefined);
+});
+test("direct signed webhook to private review, two products and a separate vendor note",async()=>{
+ const {POST}=await import("../app/api/whatsapp-webhook/route.ts");
+ const {createHmac}=await import("node:crypto");
+ const secret=randomUUID();
+ process.env.META_APP_SECRET=secret;
+ const messages=[
+   {id:"demo-document",type:"document",from:sender,timestamp:"1700000000",
+     document:{id:"14",mime_type:"application/pdf",filename:"sample.pdf",sha256:createHash("sha256").update(pdf).digest("base64")}},
+   {id:"demo-vendor",type:"text",from:sender,timestamp:"1700000001",
+     text:{body:"Vendor: Fixture Dealer\nPhone: +1 202 555 0116"}}];
+ const body=JSON.stringify({object:"whatsapp_business_account",entry:[{id:"test-account",changes:[{field:"messages",value:{metadata:{phone_number_id:"11"},messages}}]}]});
+ const old=globalThis.fetch;
+ globalThis.fetch=async(url,init)=>{
+   if(new URL(url).searchParams.has("on_conflict")){
+     rows=JSON.parse(init.body).map(r=>({...r,id:randomUUID()}));return Response.json(rows.map(({id})=>({id})));
+   }
+   return old(url,init);
+ };
+ try{
+   const req=new Request("https://mock.invalid/api/whatsapp-webhook",{method:"POST",body,headers:{
+     "x-hub-signature-256":"sha256="+createHmac("sha256",secret).update(body).digest("hex")}});
+   assert.equal((await POST(req)).status,200);
+ }finally{globalThis.fetch=old;delete process.env.META_APP_SECRET}
+ outputs=[{...product("Thermal printer"),model:"TP-08",brand:"DemoLab",price:"12,500",currency:"PKR",specifications:"Monochrome / USB / 110 mm paper",description:"DemoLab thermal printer",intent:"sale"},
+          {...product("Infusion pump"),model:"IP-02",brand:"DemoLab",intent:"sale"}];
+ await work(ticket);
+ assert.equal(job.state,"ready");assert.equal(job.progress,100);
+ assert.equal(calls,1);assert.equal(downloads,1);
+ assert.ok(Buffer.from(files.get("/storage/v1/object/wa-private/14.pdf")).equals(pdf));
+ assert.deepEqual(job.drafts.map(d=>d.info.price),["12,500","Call for Price"]);
+ for(const d of job.drafts){
+   assert.equal(d.status,"review");assert.equal(d.info.contact,"+1 202 555 0116");
+   assert.equal(d.info.condition,"");assert.equal(d.info.seller,"Fixture Dealer");
+   assert.deepEqual(d.sourceDates.map(x=>x.sent),rows.map(x=>x.message_timestamp));
+ }
 });
