@@ -1,3 +1,4 @@
+import { sellerPhone } from "../../../../../lib/seller-phone";
 import { createHash, randomUUID, createHmac, timingSafeEqual } from "node:crypto";
 import { getSupabaseConfig } from "../../../../auth";
 import {
@@ -6,7 +7,7 @@ import {
   workerPath,
   bucket,
   checkSources,
-  clean,
+  clean, classify, productKey, fields, attachSources, previewOrigin,
   db,
   env,
   SafeError,
@@ -39,7 +40,7 @@ async function admin(req: Request) {
     url + "/rest/v1/profiles?select=role&id=eq." + id,
     opts,
   );
-  return p.ok && (await p.json())[0]?.role?.toLowerCase() === "admin";
+  return p.ok && (await p.json())[0]?.role?.toLowerCase() === "admin" ? String(id) : false;
 }
 // Temporary PR 8 diagnostic. Never accept a caller-provided Graph target.
 function diagnosticBlock(req: Request) {
@@ -115,11 +116,54 @@ async function verifyMeta(req: Request) {
 
 export async function POST(req: Request) {
   try {
-    if (!(await admin(req)))
+    const actor = await admin(req);
+    if (!actor)
       return json({ error: "Admin access required." }, 403);
     const b = await req.json().catch(() => null);
     if (!b) return json({ error: "Invalid request." }, 400);
     const action = b.action;
+    if (action === "manualDraft" || action === "registerSeller") {
+      if (diagnosticBlock(req) || req.headers.get("origin") !== previewOrigin ||
+          process.env.CONTEXT !== "deploy-preview" || process.env.VERCEL ||
+          !uuid.test(b.id) || !uuid.test(b.version))
+        return json({error:"Staging admin preview only."},403);
+      const [job]: Job[] = await db("wa_jobs?id=eq."+b.id+"&state=eq.ready");
+      if (!job || job.revision !== b.version) return json({error:"Refresh this review."},409);
+      const rows = await sources(job.sources);
+      checkSources(rows,job.sources);
+      if (action === "manualDraft") {
+        if (job.drafts.length >= 20) throw new SafeError("Review limit reached.");
+        const info = clean(Object.fromEntries(fields.map(k=>[k,""])));
+        job.drafts.push(...attachSources([{id:randomUUID(),status:"review",info,refs:rows.map(r=>r.id)}],rows));
+      } else {
+        const d = job.drafts.find(x=>x.id===b.draft);
+        const registration = d?.registration;
+        if (!d || d.status!=="approved" || !registration || d.matchedSellerId ||
+            registration.phone!==sellerPhone(d.info.contact) || b.confirm!==true)
+          throw new SafeError("Approve a seller draft and confirm registration.");
+        const company = registration.company || registration.person;
+        if (!company) throw new SafeError("Add a seller or company name and approve again.");
+        // Always insert with the signed-in admin session, subject to staging RLS.
+        const {url,key}=getSupabaseConfig();
+        const response=await fetch(url+"/rest/v1/managed_sellers",{
+          method:"POST",cache:"no-store",redirect:"error",signal:AbortSignal.timeout(10000),
+          headers:{apikey:key,Authorization:req.headers.get("authorization")!,
+            "Content-Type":"application/json",Prefer:"return=minimal"},
+          body:JSON.stringify({company_name:company,contact_person:registration.person||null,
+            phone:registration.phone,city:registration.city,created_by:actor,source_url:"WhatsApp staging"})
+        });
+        if (!response.ok && response.status!==409)
+          throw new SafeError("Registration unavailable. Verify the seller before retrying.");
+        const matches=await db("rpc/wa_seller_match",{p_phone:registration.phone},"POST");
+        if (!Array.isArray(matches) || matches.length!==1 || !uuid.test(matches[0]?.id) ||
+            !["active","claimed"].includes(matches[0].status))
+          throw new SafeError("Seller match requires review.");
+        d.matchedSellerId=matches[0].id;
+        delete d.registration;
+      }
+      const updated=await db("wa_jobs?id=eq."+job.id+"&state=eq.ready&revision=eq."+job.revision,{drafts:job.drafts});
+      return updated.length ? json({ok:true}) : json({error:"Review changed. Refresh and recheck the seller match."},409);
+    }
     if (action === "verifyMeta") return await verifyMeta(req);
     if (action === "list") {
       const jobs: Job[] = await db(
@@ -162,6 +206,31 @@ export async function POST(req: Request) {
           throw new SafeError("Keep at least one original source.");
         draft.refs = job.sources.filter((id) => b.refs.includes(id));
         draft.info = clean(b.info);
+        delete draft.matchedSellerId;
+        delete draft.registration;
+        delete draft.productKey;
+        const evidence=draft.sourceDates?.filter(x=>draft.refs.includes(x.id)) ?? [];
+        classify(draft.info,evidence.map(x=>x.text).join("\n"));
+        if (action === "approve") {
+          const phone = sellerPhone(draft.info.contact);
+          if (!phone) throw new SafeError("Enter one valid seller phone with country code or a local Pakistan number.");
+          const matches = await db("rpc/wa_seller_match", { p_phone: phone }, "POST");
+          if (!Array.isArray(matches) || matches.length > 1 ||
+              (matches.length && (!uuid.test(matches[0]?.id) ||
+                !["active","claimed"].includes(matches[0]?.status))))
+            throw new SafeError("Seller match requires manual review. Check duplicate or inactive records.");
+          draft.info.contact = phone;
+          // A match is a review hint only. Never grant ownership or create a seller here.
+          draft.matchedSellerId = matches[0]?.id ?? null;
+          if (!draft.matchedSellerId) draft.registration = {
+            phone,company:draft.info.company,person:draft.info.seller,
+            city:draft.info.city,country:draft.info.country
+          };
+          draft.productKey=productKey(draft.info);
+          if (job.drafts.some(other=>other.id!==draft.id && other.status==="approved" &&
+              (other.productKey || productKey(other.info))===draft.productKey))
+            throw new SafeError("Duplicate product in this review. Check the existing draft.");
+        }
         draft.status =
           action === "approve"
             ? "approved"

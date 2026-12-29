@@ -18,8 +18,8 @@ Object.assign(process.env, {
   OPENAI_API_KEY: "mock",
 });
 const sender = "12025550183";
-const jpeg = Buffer.from("ffd8ff00ffd9", "hex"),
-  pdf = Buffer.from("%PDF-1.4\n%%EOF");
+import {readFileSync} from "node:fs";
+const jpeg=readFileSync(new URL("../offline-gateway/sample.jpeg",import.meta.url)),pdf=readFileSync(new URL("../offline-gateway/sample.pdf",import.meta.url));
 const product = (name) =>
   Object.fromEntries(fields.map((f) => [f, f === "name" ? name : ""]));
 function row(type = "text", text = "Pump") {
@@ -248,4 +248,28 @@ test("no products does not produce an empty approved result", async () => {
   assert.equal(job.state, "failed");
   assert.equal(ai.length, 1);
   assert.equal(job.drafts, undefined);
+});
+
+for (const text of ["Need a monitor","REQUIRED: monitor"]) test(text,async()=>{
+ rows=[{...row("text",text),message_timestamp:"2026-12-22T11:30:00Z"}];
+ outputs=[{...product("Monitor"),intent:"sale"}];await work(ticket);
+ const d=job.drafts[0];assert.equal(d.info.intent,"purchase requirement");
+ assert.equal(d.sourceDates[0].sent,rows[0].message_timestamp);
+ assert.equal(d.info.city,"");assert.equal(d.info.contact,"");
+});
+test("OCR mock image only preserves explicit seller and omits unknown model",async()=>{
+ rows=[row("image",null)];
+ outputs=[{...product("Printer"),seller:"Synthetic",contact:"+12025550123",intent:"sale"}];
+ await work(ticket);const d=job.drafts[0];
+ assert.equal(d.info.contact,outputs[0].contact);assert.equal(d.info.model,"");
+ assert.equal(d.info.price,"Call for Price");assert.equal(job.progress,100);
+ assert.ok(Buffer.from([...files.values()][0]).equals(jpeg))
+});
+test("PDF multiple items and stable source chronology",async()=>{
+ rows=[row("text","Older text"),row("document",null)];
+ outputs=[{...product("Pump"),refs:[2]},{...product("Bed"),refs:[2]},{...product("Scope"),refs:[1]}];
+ await work(ticket);
+ assert.deepEqual(job.drafts.map(d=>d.info.name),["Scope","Pump","Bed"]);
+ assert.deepEqual(job.drafts.map(d=>d.sourceDates[0].sequence),[1,2,2]);
+ assert.ok(Buffer.from([...files.values()][0]).equals(pdf));
 });

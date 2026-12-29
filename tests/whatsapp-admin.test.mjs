@@ -6,7 +6,7 @@ import { fields, workerOrigin } from "../lib/wa.ts";
 registerHooks({
   resolve(spec, context, next) {
     return next(
-      spec.endsWith("/lib/wa") || spec.endsWith("/auth") ? spec + ".ts" : spec,
+      spec.endsWith("/lib/seller-phone") || spec.endsWith("/lib/wa") || spec.endsWith("/auth") ? spec + ".ts" : spec,
       context,
     );
   },
@@ -23,6 +23,7 @@ const id = randomUUID(),
   ticket = randomUUID();
 const auth = "Bearer synthetic";
 const info = Object.fromEntries(fields.map((f) => [f, ""]));
+let matches, searches;
 let role, job, dispatch, claims, code, queued, storage;
 const submit = (action, overrides = {}) =>
   POST(
@@ -52,6 +53,7 @@ beforeEach((t) => {
     OPENAI_API_KEY: "synthetic",
     WA_PREVIEW_SECRET: randomUUID(),
   });
+  matches=[]; searches=[];
   role = "admin";
   claims = dispatch = queued = storage = 0;
   code = 202;
@@ -102,6 +104,20 @@ beforeEach((t) => {
       claims++;
       job.state = body().cancel_job ? "failed" : "downloading";
       return Response.json([job]);
+    }
+    if (path.endsWith("/managed_sellers")) {
+      assert.equal(u.origin,process.env.NEXT_PUBLIC_SUPABASE_URL);
+      assert.equal(opts.headers.Authorization,auth);
+      assert.equal(body().created_by,id);
+      assert.equal(body().phone,"+12025550123");
+      if (matches.length) return new Response(null,{status:409});
+      matches=[{id,status:"active"}];
+      return new Response(null,{status:201});
+    }
+    if (path.endsWith("/wa_seller_match")) {
+      assert.equal(opts.method,"POST");
+      searches.push(body().p_phone);
+      return Response.json(matches,{status:matches===null?503:200});
     }
     if (path.endsWith("/wa_jobs")) {
       if (opts.method === "PATCH") {
@@ -196,7 +212,7 @@ test("protected preview response cancels only pending work", async () => {
 });
 test("concurrent draft edits allow one winner. stale delete fails", async () => {
   const version = job.revision;
-  const results = await Promise.all([submit("approve"), submit("reject")]);
+  const results = await Promise.all([submit("approve",{info:{...info,contact:"03001234567"}}), submit("reject")]);
   assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
   assert.equal((await submit("delete", { version })).status, 409);
   assert.equal(job.drafts.length, 1);
@@ -351,4 +367,96 @@ test("Netlify gateway alias performs only the three Meta reads", async t => {
     delete process.env.NETLIFY_AI_GATEWAY_KEY;
     delete process.env.OPENAI_API_KEY;
   }
+});
+
+const decision = (contact,act="approve")=>submit(act,{info:{...info,name:"Pump",contact}});
+for(const contact of ["","abc","123","0300123456","030012345678","0300xyz1234567","+000123456789","03001234567 / 03001234568","1234567890123456","++923001234567","+1 555", "0300(1234567"])
+  test("seller reject "+JSON.stringify(contact),async()=>{
+    assert.equal((await decision(contact)).status,400);
+    assert.equal(searches.length,0);assert.notEqual(job.drafts[0].status,"approved");
+  });
+for(const [raw,expected] of [["0300-1234567","+923001234567"],["0092 300 1234567","+923001234567"],["+92 (300) 1234567","+923001234567"],["923001234567","+923001234567"],["021-12345678","+922112345678"],["+1 202 555 0123","+12025550123"],["0044 20 7946 0000","+442079460000"],["+971 50 1234567","+971501234567"]])
+  test("seller match "+raw,async()=>{
+    matches=[{id,status:"active"}];
+    assert.equal((await decision(raw)).status,200);
+    assert.deepEqual(searches,[expected]);assert.equal(job.drafts[0].matchedSellerId,id);
+    assert.equal(job.drafts[0].info.contact,expected);
+    assert.equal(job.drafts[0].status,"approved");assert.equal(dispatch,0);
+    assert.equal((await decision("","save")).status,200);
+    assert.equal(job.drafts[0].status,"review");assert.ok(!("matchedSellerId" in job.drafts[0]));
+  });
+for(const [name,rows] of [["duplicate",[{id,status:"active"},{id:randomUUID(),status:"claimed"}]],["inactive",[{id,status:"inactive"}]],["outage",null],["bad response",{}]])
+  test("seller review "+name,async()=>{
+    matches=rows;
+    assert.equal((await decision("03001234567")).status,400);
+    assert.notEqual(job.drafts[0].status,"approved");
+  });
+test("seller no match records review decision only",async()=>{
+ assert.equal((await decision("03001234567")).status,200);
+ assert.equal(job.drafts[0].matchedSellerId,null);assert.equal(dispatch,0);
+});
+test("seller incomplete drafts editable and rejectable",async()=>{
+ for(const action of ["save","reject"])assert.equal((await decision("",action)).status,200);
+ assert.deepEqual(searches,[]);assert.equal(job.drafts[0].status,"rejected");
+});
+
+import {reviewQueue} from "../offline-gateway/intake.mjs";
+const full=(overrides={})=>submit("approve",{info:{...info,name:"Monitor",seller:"Example",contact:"03001234567",intent:"sale",...overrides}});
+test("one registration draft across products, no repeated listing",async t=>{
+ const q=reviewQueue();t.after(()=>q.close());
+ assert.equal((await full({country:"Pakistan"})).status,200);
+ assert.equal(q.stage(job.drafts[0]),"listing");
+ assert.equal((await full({contact:"+923001234567",name:" MONITOR "})).status,200);
+ assert.equal(q.stage(job.drafts[0]),"duplicate");
+ await full({name:"Bed"});assert.equal(q.stage(job.drafts[0]),"listing");
+ assert.equal(q.snapshot().sellers.length,1);assert.equal(q.snapshot().products.length,2);
+ assert.equal(q.snapshot().sellers[0].country,"Pakistan");assert.equal(q.snapshot().sellers[0].city,"");
+});
+test("claimed seller reused without registration, requirement kept separate",async t=>{
+ const q=reviewQueue();t.after(()=>q.close());matches=[{id,status:"claimed"}];
+ job.drafts[0].sourceDates=[{id,text:"Need a monitor",sequence:1,sent:null}];
+ await full();assert.equal(q.stage(job.drafts[0]),"requirement");
+ assert.equal(q.snapshot().sellers.length,0);assert.equal(q.snapshot().products[0].matchedSellerId,id);
+});
+test("duplicate within one job refused",async()=>{
+ await full();job.drafts.push({...job.drafts[0],id:randomUUID()});
+ assert.equal((await full()).status,400);
+});
+test("incomplete, rejected or unapproved item cannot enter listing queue",async t=>{
+ const q=reviewQueue();t.after(()=>q.close());await full();
+ const d=job.drafts[0];
+ for(const contact of ["","abc"])assert.equal(q.stage({...d,info:{...d.info,contact}}),"incomplete");
+ for(const status of ["review","rejected"])assert.equal(q.stage({...d,status}),"incomplete");
+ assert.equal(q.snapshot().products.length,0);
+});
+
+const stageAction=(action,extra={},origin=preview)=>POST(new Request(preview+"/api/admin/whatsapp/work",{
+ method:"POST",headers:{origin,authorization:auth,"content-type":"application/json"},
+ body:JSON.stringify({id:job.id,version:job.revision,action,...extra})
+}));
+test("manual review uses existing authorized staging source", async()=>{
+ staging();const previous=job.revision;
+ assert.equal((await stageAction("manualDraft")).status,200);
+ assert.equal(job.drafts[1].status,"review");
+ assert.equal(job.drafts[1].info.contact,"");
+ assert.equal((await stageAction("manualDraft",{version:previous})).status,409);
+ assert.equal(dispatch,0);
+});
+test("manual review denies cross-origin or nonadmin",async()=>{
+ staging();assert.equal((await stageAction("manualDraft",{},prod)).status,403);
+ role="seller";assert.equal((await stageAction("manualDraft")).status,403);
+});
+test("production rejects staging controls",async()=>{
+ for(const act of ["manualDraft","registerSeller"])assert.equal((await submit(act)).status,403);
+});
+test("registration requires confirmed approved draft and user RLS",async()=>{
+ staging();const contact="+12025550123";
+ assert.equal((await stageAction("registerSeller",{draft,confirm:true})).status,400);
+ assert.equal((await stageAction("approve",{draft,refs:[id],info:{...info,contact,company:"Synthetic",name:"Pump",intent:"sale"}})).status,200);
+ assert.equal((await stageAction("registerSeller",{draft})).status,400);
+ assert.equal(matches.length,0);
+ assert.equal((await stageAction("registerSeller",{draft,confirm:true})).status,200);
+ assert.equal(job.drafts[0].matchedSellerId,id);
+ assert.equal((await stageAction("registerSeller",{draft,confirm:true})).status,400);
+ assert.equal(matches.length,1);
 });

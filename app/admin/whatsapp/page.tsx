@@ -1,5 +1,6 @@
 "use client";
 
+import { sellerPhone } from "../../../lib/seller-phone";
 import type { Draft, Job } from "../../../lib/wa";
 import { useEffect, useState } from "react";
 import { getStoredSession, getSupabaseConfig } from "../../auth";
@@ -36,7 +37,7 @@ async function loadMessages() {
   if (!session) throw new Error("Admin session is missing.");
   const { url, key } = getSupabaseConfig();
   const response = await fetch(
-    `${url}/rest/v1/whatsapp_messages?select=id,message_id,sender_phone,message_timestamp,message_type,text_body,image_id,document_id,media_filename,media_mime_type,is_authorized_sender,processing_status,created_at&order=created_at.desc&limit=100`,
+    `${url}/rest/v1/whatsapp_messages?select=id,message_id,sender_phone,message_timestamp,message_type,text_body,image_id,document_id,media_filename,media_mime_type,is_authorized_sender,processing_status,created_at&order=message_timestamp.desc.nullslast,created_at.desc,id.desc&limit=100`,
     {
       headers: { apikey: key, Authorization: `Bearer ${session.access_token}` },
       cache: "no-store",
@@ -266,7 +267,7 @@ export default function WhatsAppIntegrationPage() {
                 padding: 10,
                 borderRadius: 8,
               }}
-              disabled={busy || !selected.length}
+              disabled={busy || !selected.length || metaBlock !== null}
               onClick={() => analyze(selected, run)}
             >
               Analyze with AI
@@ -359,6 +360,11 @@ export default function WhatsAppIntegrationPage() {
                 </strong>
                 <progress max="100" value={j.progress} />
                 {j.progress}% · {date(j.updated_at)}
+                {metaBlock === "" && j.state==="ready" && (
+                  <button disabled={busy} onClick={()=>run({action:"manualDraft",id:j.id,version:j.revision})}>
+                    Add manual draft
+                  </button>
+                )}
                 {(j.state === "failed" || stale(j)) && (
                   <button
                     disabled={busy}
@@ -395,6 +401,7 @@ export default function WhatsAppIntegrationPage() {
               </div>
               {j.drafts.map((d) => (
                 <Editor
+                  staging={metaBlock === ""}
                   key={d.id + JSON.stringify(d)}
                   job={j}
                   draft={d}
@@ -581,11 +588,13 @@ function Preview({ m }: { m: WhatsAppMessage }) {
   );
 }
 function Editor({
+  staging,
   draft,
   job,
   run,
   busy,
 }: {
+  staging: boolean;
   draft: Draft;
   job: Job;
   run: (body: object) => void;
@@ -605,7 +614,10 @@ function Editor({
       <summary style={{ cursor: "pointer" }}>
         <strong>{info.name || "Unnamed product"}</strong> · {info.price}{" "}
         {info.currency} · {draft.status}
-        {!info.contact.trim() && " · Missing seller contact"}
+        {!sellerPhone(info.contact) && " · Valid seller phone required for approval"}
+        {draft.status === "approved" && draft.info.contact === info.contact &&
+          (draft.matchedSellerId ? " · Existing seller phone match" :
+            draft.matchedSellerId === null ? " · No registered seller match" : " · Seller match unchecked")}
         {!info.seller.trim() &&
           !info.company.trim() &&
           " · Missing seller identity"}
@@ -617,6 +629,9 @@ function Editor({
       </p>
       <fieldset style={bar}>
         <legend>Product sources &amp; attachments</legend>
+        {draft.sourceDates?.filter(s=>refs.includes(s.id)).map(s=>
+          <p key={s.id}>Source {s.sequence} · {s.sent ? date(s.sent) : "Date unavailable"}</p>)}
+        {draft.registration && <p>Seller registration draft only · {draft.registration.phone} · {draft.registration.company || draft.registration.person || "Identity needed"}</p>}
         {job.sources.map((id) => (
           <label key={id}>
             <input
@@ -643,8 +658,10 @@ function Editor({
       >
         {Object.entries(info).map(([k, v]) => (
           <label key={k} style={{ textTransform: "capitalize" }}>
-            {k}
+            {k === "city" ? "City (optional)" : k}
+            {k==="country" && <button type="button" onClick={()=>set({...info,country:"Pakistan"})}>Use Pakistan</button>}
             <textarea
+              aria-label={k}
               style={{
                 display: "block",
                 padding: 8,
@@ -663,10 +680,17 @@ function Editor({
         ))}
       </div>
       <div style={bar}>
+        {staging && draft.status==="approved" && draft.registration &&
+          <button disabled={busy || JSON.stringify(info)!==JSON.stringify(draft.info) ||
+            JSON.stringify(refs)!==JSON.stringify(draft.refs)}
+            onClick={()=>{
+              if(confirm("Register "+(draft.info.company||draft.info.seller)+" ("+draft.info.contact+") in staging only?"))
+                run({action:"registerSeller",id:job.id,version:job.revision,draft:draft.id,confirm:true});
+            }}>Register staging seller</button>}
         {["save", "approve", "reject", "delete"].map((action) => (
           <button
             key={action}
-            disabled={busy}
+            disabled={busy || (action === "approve" && !sellerPhone(info.contact))}
             style={{ textTransform: "capitalize" }}
             onClick={() => {
               if (

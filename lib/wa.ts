@@ -5,6 +5,8 @@ export type Source = {
   message_type: string;
   text_body: string | null;
   media_mime_type: string | null;
+  message_timestamp?: string | null;
+  created_at?: string;
   sender_phone: string;
   is_authorized_sender: boolean;
   private_media: string | null;
@@ -33,6 +35,10 @@ export const fields = [
   "uncertain",
 ];
 export type Draft = {
+  matchedSellerId?: string | null;
+  registration?: {phone:string; company:string; person:string; city:string; country:string};
+  sourceDates?: {id:string; sent:string|null; sequence:number; text:string}[];
+  productKey?: string;
   refs: string[];
   id: string;
   status: string;
@@ -158,7 +164,7 @@ export async function db(path: string, body?: unknown, method = "PATCH") {
 }
 export function sources(ids: string[]): Promise<Source[]> {
   return db(
-    "whatsapp_messages?select=id,message_type,text_body,media_mime_type,sender_phone,is_authorized_sender,private_media,image_id,document_id,media_filename&order=message_timestamp.asc,id.asc&id=in.(" +
+    "whatsapp_messages?select=id,message_timestamp,created_at,message_type,text_body,media_mime_type,sender_phone,is_authorized_sender,private_media,image_id,document_id,media_filename&order=message_timestamp.asc,created_at.asc,id.asc&id=in.(" +
       ids.join(",") +
       ")",
   );
@@ -382,6 +388,26 @@ export async function analyze(
     };
   });
 }
+// Persist the source order separately from the order in which AI returns products.
+export function classify(info: Draft["info"], text: string) {
+  const request = /\b(?:need(?:ed)?|required|wanted|looking for)\b/i;
+  if (request.test(text) || request.test(info.intent) || info.intent === "purchase requirement")
+    info.intent = "purchase requirement";
+  else if (info.intent !== "sale") info.intent = "";
+}
+export function productKey(info: Draft["info"]) {
+  const normalized = [info.contact,info.intent,info.name,info.brand,info.model,info.condition,info.specifications]
+    .map(x=>x.normalize("NFKC").trim().replace(/\s+/g," ").toLowerCase());
+  return createHash("sha256").update(JSON.stringify(normalized)).digest("hex");
+}
+export function attachSources(drafts:Draft[], rows:Source[]) {
+  for (const d of drafts) {
+    d.sourceDates = rows.map((r,i)=>({id:r.id,sent:r.message_timestamp??null,sequence:i+1,text:r.text_body||""}))
+      .filter(r=>d.refs.includes(r.id));
+    classify(d.info,d.sourceDates.map(r=>r.text).join("\n"));
+  }
+  return drafts.sort((a,b)=>(a.sourceDates?.[0]?.sequence??0)-(b.sourceDates?.[0]?.sequence??0));
+}
 export async function work(ticket: string) {
   if (!uuid.test(ticket)) return;
   const [job]: Job[] = await db(
@@ -438,7 +464,7 @@ export async function work(ticket: string) {
       content,
       rows.map((s) => s.id),
     );
-    await save("ready", 100, { drafts });
+    await save("ready", 100, { drafts:attachSources(drafts,rows) });
   } catch (e) {
     await save("failed", 0, {
       error:
