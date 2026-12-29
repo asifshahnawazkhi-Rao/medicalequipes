@@ -219,6 +219,7 @@ test("concurrent draft edits allow one winner. stale delete fails", async () => 
 });
 
 function staging() {
+  process.env.PR8_BUILD="preview8";
   Object.assign(process.env, {
     CONTEXT: "deploy-preview",
     WA_WORKER_ORIGIN: preview,
@@ -459,4 +460,16 @@ test("registration requires confirmed approved draft and user RLS",async()=>{
  assert.equal(job.drafts[0].matchedSellerId,id);
  assert.equal((await stageAction("registerSeller",{draft,confirm:true})).status,400);
  assert.equal(matches.length,1);
+});
+
+test("manual drafts require pinned preview build even without runtime context",async()=>{
+ staging();delete process.env.CONTEXT;
+ try {
+  delete process.env.PR8_BUILD;
+  assert.equal((await stageAction("manualDraft")).status,403);
+  process.env.PR8_BUILD="disabled";
+  assert.equal((await stageAction("registerSeller")).status,403);
+  process.env.PR8_BUILD="preview8";
+  assert.equal((await stageAction("manualDraft")).status,200);
+ } finally {delete process.env.PR8_BUILD;}
 });

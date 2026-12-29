@@ -123,10 +123,13 @@ export async function POST(req: Request) {
     if (!b) return json({ error: "Invalid request." }, 400);
     const action = b.action;
     if (action === "manualDraft" || action === "registerSeller") {
-      if (diagnosticBlock(req) || req.headers.get("origin") !== previewOrigin ||
-          process.env.CONTEXT !== "deploy-preview" || process.env.VERCEL ||
-          !uuid.test(b.id) || !uuid.test(b.version))
+      if (diagnosticBlock(req)) return json({error:"Preview configuration rejected."},403);
+      if (req.headers.get("origin") !== previewOrigin) return json({error:"Preview origin rejected."},403);
+      if (process.env.PR8_BUILD !== "preview8" || process.env.VERCEL ||
+          (process.env.CONTEXT !== undefined && process.env.CONTEXT !== "deploy-preview"))
         return json({error:"Staging admin preview only."},403);
+      if (!uuid.test(b.id) || !uuid.test(b.version))
+        return json({error:"Invalid job or revision."},400);
       const [job]: Job[] = await db("wa_jobs?id=eq."+b.id+"&state=eq.ready");
       if (!job || job.revision !== b.version) return json({error:"Refresh this review."},409);
       const rows = await sources(job.sources);
