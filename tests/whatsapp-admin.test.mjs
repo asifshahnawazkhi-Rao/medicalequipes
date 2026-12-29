@@ -473,3 +473,23 @@ test("manual drafts require pinned preview build even without runtime context",a
   assert.equal((await stageAction("manualDraft")).status,200);
  } finally {delete process.env.PR8_BUILD;}
 });
+test("preview guard rejects conflicts and never echoes proxy values",async()=>{
+ staging();
+ const attempt=(action,headers={},authValue=auth)=>POST(new Request(preview+"/api/admin/whatsapp/work",{
+ method:"POST",headers:{origin:preview,authorization:authValue,...headers},
+ body:JSON.stringify({id:job.id,version:job.revision,action})}));
+ assert.equal((await attempt("manualDraft",{},"")).status,403);
+ for(const key of ["host","x-forwarded-host","x-forwarded-proto"]){
+   const h={[key]:"untrusted.invalid"};
+   assert.equal((await attempt("manualDraft",h)).status,403);
+   assert.doesNotMatch(await (await attempt("list",h)).text(),/untrusted\.invalid|sb_secret_mock_only/);
+ }
+ process.env.VERCEL="1";
+ try{assert.equal((await attempt("manualDraft")).status,403)}finally{delete process.env.VERCEL}
+ process.env.CONTEXT="";
+ assert.equal((await attempt("manualDraft")).status,403);
+ process.env.CONTEXT="deploy-preview";
+ process.env.NEXT_PUBLIC_SUPABASE_URL="https://wrong.invalid";
+ assert.ok((await attempt("manualDraft")).status>=400);
+ assert.equal(dispatch,0);
+});

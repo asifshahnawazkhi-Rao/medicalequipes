@@ -114,6 +114,33 @@ async function verifyMeta(req: Request) {
   }
 }
 
+// Only emitted to an authenticated preview admin. Never echo input or secret values.
+function previewCheck(req: Request) {
+  const h=req.headers, ctx=process.env.CONTEXT;
+  const host=new URL(previewOrigin).host;
+  const match=(value:string|null|undefined,expected:string)=>value==null?"absent":value===expected?"ok":"different";
+  const build=process.env.PR8_CHECKS;
+  const pin=process.env.PR8_BUILD==="preview8";
+  const reason=!pin?"build identity":process.env.VERCEL?"provider conflict":
+    ctx!==undefined && ctx!=="deploy-preview"?"context conflict":
+    h.has("x-forwarded-host") && h.get("x-forwarded-host")!==host?"forwarded host":
+    h.has("x-forwarded-proto") && h.get("x-forwarded-proto")!=="https"?"forwarded protocol":
+    h.get("host") && h.get("host")!==host?"host conflict":"";
+  const report=[
+    "Build C/R/B/P/D/U="+(build && /^[01]{6}$/.test(build)?build:"unknown"),
+    "pin="+Number(pin),"providerConflict="+Number(!!process.env.VERCEL),
+    "context="+(ctx===undefined?"absent":ctx===""?"empty":ctx==="deploy-preview"?"deploy-preview":ctx==="production"?"production":"other"),
+    "prime="+match(process.env.DEPLOY_PRIME_URL,previewOrigin),
+    "deploy="+(process.env.DEPLOY_URL?/^https:\/\/[a-f0-9]{24}--cheerful-gecko-6b7ca8\.netlify\.app$/.test(process.env.DEPLOY_URL)?"site":"different":"absent"),
+    "url="+match(process.env.URL,"https://www.medicalequipes.com"),
+    "worker="+match(process.env.WA_WORKER_ORIGIN,previewOrigin),
+    "host="+match(h.get("host"),host),"origin="+match(h.get("origin"),previewOrigin),
+    "forwarded="+match(h.get("x-forwarded-host"),host),"proto="+match(h.get("x-forwarded-proto"),"https"),
+    "guard="+(reason||"ok")
+  ].join(" · ");
+  return {reason,report};
+}
+
 export async function POST(req: Request) {
   try {
     const actor = await admin(req);
@@ -125,9 +152,8 @@ export async function POST(req: Request) {
     if (action === "manualDraft" || action === "registerSeller") {
       if (diagnosticBlock(req)) return json({error:"Preview configuration rejected."},403);
       if (req.headers.get("origin") !== previewOrigin) return json({error:"Preview origin rejected."},403);
-      if (process.env.PR8_BUILD !== "preview8" || process.env.VERCEL ||
-          (process.env.CONTEXT !== undefined && process.env.CONTEXT !== "deploy-preview"))
-        return json({error:"Staging admin preview only."},403);
+      const blocked=previewCheck(req).reason;
+      if (blocked) return json({error:"Staging admin preview only. Check "+blocked+"."},403);
       if (!uuid.test(b.id) || !uuid.test(b.version))
         return json({error:"Invalid job or revision."},400);
       const [job]: Job[] = await db("wa_jobs?id=eq."+b.id+"&state=eq.ready");
@@ -176,7 +202,7 @@ export async function POST(req: Request) {
         "whatsapp_messages?select=id,private_media&order=created_at.desc&limit=100",
       );
       return json({
-        ...(stagingRequest(req.url) ? { metaBlock: diagnosticBlock(req) } : {}),
+        ...(stagingRequest(req.url) ? { metaBlock: diagnosticBlock(req), previewChecks: previewCheck(req).report } : {}),
         jobs,
         media: Object.fromEntries(
           mediaRows.map((r: { id: string; private_media: string | null }) => [

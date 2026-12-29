@@ -57,6 +57,7 @@ export default function WhatsAppIntegrationPage() {
   const [selected, select] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [previewChecks,setPreviewChecks]=useState("");
   const [metaBlock, setMetaBlock] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [report, setReport] = useState("");
@@ -131,6 +132,7 @@ export default function WhatsAppIntegrationPage() {
         }),
         api({ action: "list", ids: [] }).catch(() => null),
       ]);
+      setPreviewChecks(work?.previewChecks??"");
       setMetaBlock(typeof work?.metaBlock === "string" ? work.metaBlock : null);
       setJobs(work?.jobs ?? []);
       if (!work)
@@ -234,6 +236,7 @@ export default function WhatsAppIntegrationPage() {
               {checking ? "Checking Meta…" : "Verify Meta Access"}
             </button>
             <p>Staging only · Graph v25.0 · Read-only metadata checks. No messages sent.</p>
+            {previewChecks && <details><summary>Preview identity</summary>{previewChecks}</details>}
             <p role="status">{metaBlock || report}</p>
           </section>
         )}
