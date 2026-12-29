@@ -127,7 +127,8 @@ function previewCheck(req: Request) {
     h.has("x-forwarded-proto") && h.get("x-forwarded-proto")!=="https"?"forwarded protocol":
     h.get("host") && h.get("host")!==host?"host conflict":"";
   const report=[
-    "Build C/R/B/P/D/U="+(build && /^[01]{6}$/.test(build)?build:"unknown"),
+    "Build context/review/head/prime/deploy/PR="+(build && /^[01]{6}$/.test(build)?build:"unknown"),
+    "checkout="+(process.env.PR8_REF==="pr8"?"pr8":process.env.PR8_REF==="source"?"source":"other"),
     "pin="+Number(pin),"providerConflict="+Number(!!process.env.VERCEL),
     "context="+(ctx===undefined?"absent":ctx===""?"empty":ctx==="deploy-preview"?"deploy-preview":ctx==="production"?"production":"other"),
     "prime="+match(process.env.DEPLOY_PRIME_URL,previewOrigin),

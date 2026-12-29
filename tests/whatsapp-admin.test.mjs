@@ -493,3 +493,22 @@ test("preview guard rejects conflicts and never echoes proxy values",async()=>{
  assert.ok((await attempt("manualDraft")).status>=400);
  assert.equal(dispatch,0);
 });
+test("Netlify PR checkout ref differs from Git HEAD, pin only the exact PR8 source and site",async()=>{
+ const build={NETLIFY:"true",PULL_REQUEST:"true",HEAD:"feat/whatsapp-private-drafts",
+ BRANCH:"refs/pull/8/head",CONTEXT:"deploy-preview",REVIEW_ID:"8",DEPLOY_PRIME_URL:preview,
+ DEPLOY_URL:"https://0123456789abcdef01234567--cheerful-gecko-6b7ca8.netlify.app"};
+ const old={...process.env};
+ let seq=0;
+ async function pin(change){
+   Object.assign(process.env,build,change);
+   return (await import("../next.config.ts?case="+seq++)).default.env.PR8_BUILD;
+ }
+ try {
+   assert.notEqual(build.BRANCH,build.HEAD);
+   assert.equal(await pin({}),"preview8");
+   for(const key of Object.keys(build).filter(k=>k!=="BRANCH")){
+     assert.equal(await pin({[key]:"wrong",BRANCH:build.HEAD}),"disabled");
+     assert.equal(await pin({[key]:""}),"disabled");
+   }
+ } finally {for(const k of Object.keys(build))if(old[k]===undefined)delete process.env[k];else process.env[k]=old[k]}
+});
