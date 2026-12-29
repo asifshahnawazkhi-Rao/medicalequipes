@@ -2,6 +2,12 @@
 // Never use a Graph token or forward the request headers to the database.
 const project = "https://zxnyugtvsnznhybunrwe.supabase.co";
 const encode = new TextEncoder();
+// Pin the IDs by digest, so Netlify never needs their literal values in source.
+async function matchesId(id:unknown, expected:string) {
+  if(typeof id!=="string" || !/^[0-9]{10,20}$/.test(id))return false;
+  const bytes=new Uint8Array(await crypto.subtle.digest("SHA-256",encode.encode(id)));
+  return Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("")===expected;
+}
 const keyFor = (secret: string) => crypto.subtle.importKey("raw", encode.encode(secret),
   {name:"HMAC",hash:"SHA-256"},false,["verify"]);
 const reply = (status:number, body="") => new Response(body,{status,headers:{
@@ -41,9 +47,9 @@ export async function receive(req: Request, get:Env) {
     const event=JSON.parse(new TextDecoder("utf8",{fatal:true}).decode(bytes));
     if(event?.object!=="whatsapp_business_account" || !Array.isArray(event.entry))return reply(400);
     for(const entry of event.entry){
-      if(entry.id!=="4721676564734763")continue;
+      if(!await matchesId(entry.id,"02d7e6429495f83e5bcc1465020926726ca08912ad3c245321d86bc260dcd924"))continue;
       for(const {field,value} of entry.changes){
-        if(field!=="messages" || value?.metadata?.phone_number_id!=="1519598307911861" ||
+        if(field!=="messages" || !await matchesId(value?.metadata?.phone_number_id,"5a3219944ced0e6398f615d70867ef8a3c2dbba5983bda7af6f6d8b182624583") ||
            value.messaging_product!=="whatsapp")continue;
         for(const m of value.messages??[]){
           if(!senders.includes(m.from) || !["image","document","text"].includes(m.type))continue;
