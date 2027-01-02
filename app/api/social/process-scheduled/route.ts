@@ -8,6 +8,7 @@ type ScheduledPost = {
   id: string;
   title: string;
   caption: string;
+  instagram_caption?: string | null;
   image_url: string;
   media_urls?: string[] | null;
   media_type?: "image" | "video" | "pdf";
@@ -32,7 +33,7 @@ export async function POST(request: NextRequest) {
 
   const { url } = getSupabaseConfig();
   const headers = serviceHeaders();
-  const dueUrl = `${url}/rest/v1/social_posts?select=id,title,caption,image_url,media_urls,media_type,website_url,publish_facebook,publish_instagram,attempts&schedule_status=eq.scheduled&scheduled_at=lte.${encodeURIComponent(new Date().toISOString())}&order=scheduled_at.asc&limit=10`;
+  const dueUrl = `${url}/rest/v1/social_posts?select=id,title,caption,instagram_caption,image_url,media_urls,media_type,website_url,publish_facebook,publish_instagram,attempts&schedule_status=eq.scheduled&scheduled_at=lte.${encodeURIComponent(new Date().toISOString())}&order=scheduled_at.asc&limit=10`;
   const dueResponse = await fetch(dueUrl, { headers, cache: "no-store" });
   const duePosts = await dueResponse.json().catch(() => []);
   if (!dueResponse.ok || !Array.isArray(duePosts)) {
@@ -53,6 +54,7 @@ export async function POST(request: NextRequest) {
       const published = await publishSocialPost({
         title: post.title,
         caption: post.caption,
+        instagramCaption: post.instagram_caption || undefined,
         imageUrl: post.image_url,
         imageUrls: post.media_urls || undefined,
         mediaType: post.media_type || "image",

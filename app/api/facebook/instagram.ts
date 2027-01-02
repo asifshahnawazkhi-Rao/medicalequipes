@@ -51,7 +51,7 @@ export async function createInstagramVideoContainer(
   const container = await graphRequest(`${instagramId}/media`, {
     media_type: "REELS",
     video_url: videoUrl,
-    caption: caption.slice(0, 2200),
+    caption,
     share_to_feed: "true",
     access_token: accessToken,
   });
@@ -105,7 +105,7 @@ export async function publishInstagramImage(
   const instagramId = await resolveInstagramBusinessId(pageId, accessToken);
   const container = await graphRequest(`${instagramId}/media`, {
     image_url: imageUrl,
-    caption: caption.slice(0, 2200),
+    caption,
     access_token: accessToken,
   });
   if (!container.id) throw new Error("Instagram media container was not created.");
